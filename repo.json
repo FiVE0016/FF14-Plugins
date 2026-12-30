@@ -3,13 +3,13 @@
     "Author": "FiVE0016",
     "Name": "AETHER GHOST",
     "InternalName": "LocalToolkit",
-    "AssemblyVersion": "1.0.10.176",
+    "AssemblyVersion": "1.0.10.177",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "Punchline": "公测 · 机灵 · 窗口管理、插件中心、PvE 辅助与轨道转移",
     "Description": "【公开测试】可分别管理插件和重复功能，整理窗口、设置 PvE 战斗辅助，或按地区选择传送点。轨道转移支持四个原大区筛选、住宅、三城军营和军票柜台。\n输入 /windowfix 打开。与修理 NPC 交互时默认可能花费金币自动修理装备。可在「道具与收纳 → 自动修理」中关闭。输入 /agtravel stop 可停止当前旅行，已提交的传送或排队可能仍需在游戏中取消。\n第三方插件存在账号处罚风险。启用前请查看使用说明与非商业许可。",
     "RepoUrl": "https://github.com/FiVE0016/FF14-AetherGhost",
-    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-AetherGhost/849d360ab7ea5f6e40fc74ceddc12396bfc3660a/images/icon.png",
+    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-AetherGhost/198f2c0501ddb3dbfe6db110c6e412daaed4d4c2/images/icon.png",
     "Tags": [
       "机灵",
       "工具",
@@ -18,10 +18,10 @@
     ],
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-AetherGhost/releases/download/v1.0.10.176-beta.1/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-AetherGhost/releases/download/v1.0.10.176-beta.1/latest.zip",
-    "Changelog": "可分别管理插件和重复功能，整理窗口、设置 PvE 战斗辅助，或按地区选择传送点。轨道转移支持四个原大区筛选、住宅、三城军营和军票柜台。",
-    "LastUpdate": 1798628212
+    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-AetherGhost/releases/download/v1.0.10.177-beta.1/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-AetherGhost/releases/download/v1.0.10.177-beta.1/latest.zip",
+    "Changelog": "右上角外观设置可隐藏底栏、欢迎页和运行总览提示中的角色名，默认显示。普通栏和十字栏保留原九组自动切换，并按职业判定其余技能。非本职业技能显示不透明的禁止图标，保留原按键、存档和本职业正常冷却提示。",
+    "LastUpdate": 1798629950
   },
   {
     "Author": "FiVE0016",
