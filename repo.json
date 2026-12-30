@@ -50,13 +50,13 @@
     "Author": "FiVE0016",
     "Name": "WAYFINDER",
     "InternalName": "Wayfinder",
-    "AssemblyVersion": "1.0.0.45",
+    "AssemblyVersion": "1.0.0.46",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "Punchline": "你负责选择任务，剩下的交给 WAYFINDER。从当前进度接着做，按地图批量执行，自动续接系列任务。",
-    "Description": "五位村民已经问过三位，还记得剩下哪两位吗？\n在《村民们的想法》里，即使中途离开，WAYFINDER 也能读取游戏记录的逐人进度，找出还没问过的两位，带你接着做。\n\n实时解析　结合国服任务原文、角色进度和现场目标判断下一步，不依赖 Questionable 的预设路线。\n动态寻路　根据距离、地形和可用的寻路插件选择路线。遇阻时尝试换位或重新规划。\n按地图批量执行　先做当地已接任务，再找新任务。碰到副本先保留进度，转做下一项。\n系列任务接续　交付后检查下一环，满足条件时自动接取并继续。\n剧情节奏　按字数留出阅读时间，自动翻页。也可以单独开启接取时快速跳过。\n\n输入 /wf 或 /wayfinder 打开。新接普通任务默认可能自动出发。用 /wf settings 调整接取、对话、续接和费用策略。关窗后仍可执行，输入 /wf stop 停止。\n第三方插件存在账号处罚风险。启用前请查看使用说明与非商业许可。",
+    "Description": "五位村民已经问过三位，还记得剩下哪两位吗？\n在《村民们的想法》里，即使中途离开，WAYFINDER 也能读取游戏记录的逐人进度，找出还没问过的两位，带你接着做。\n\n实时解析　结合国服任务原文、角色进度和现场目标判断下一步，不依赖 Questionable 的预设路线。\n动态寻路　根据距离、地形和可用的寻路插件选择路线。遇阻时尝试换位或重新规划。\n野外战斗　骑乘遇敌优先继续赶路，受阻时应战。讨伐任务按当前阶段找怪，可临时使用 WrathCombo 自动循环，结束后交还控制。\n按地图批量执行　先做当地已接任务，再找新任务。碰到副本先保留进度，转做下一项。\n系列任务接续　交付后检查下一环，满足条件时自动接取并继续。\n剧情节奏　按字数留出阅读时间，自动翻页。也可以单独开启接取时快速跳过。\n\n输入 /wf 或 /wayfinder 打开。新接普通任务默认可能自动出发。用 /wf settings 调整接取、对话、续接和费用策略。关窗后仍可执行，输入 /wf stop 停止。\n第三方插件存在账号处罚风险。启用前请查看使用说明与非商业许可。",
     "RepoUrl": "https://github.com/FiVE0016/FF14-Wayfinder",
-    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Wayfinder/b59ce2e6e73f23c7aefb99a47bcc85e9c5ccd5e1/Wayfinder/images/icon.png",
+    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Wayfinder/a87f611d79b6590305b333440fd517740d9ef157/Wayfinder/images/icon.png",
     "Tags": [
       "任务",
       "寻路",
@@ -64,9 +64,9 @@
     ],
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Wayfinder/releases/download/v1.0.0.45-beta.1/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Wayfinder/releases/download/v1.0.0.45-beta.1/latest.zip",
-    "Changelog": "以询问五位村民为例解释如何从已完成的步骤继续。补充按地图批量执行、遇到副本转做下一项、系列任务与对白设置的使用说明。介绍统一使用英文插件名，任务逻辑与配置不变。",
-    "LastUpdate": 1798631077
+    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Wayfinder/releases/download/v1.0.0.46-beta.1/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Wayfinder/releases/download/v1.0.0.46-beta.1/latest.zip",
+    "Changelog": "新增途中遇敌、任务讨伐和脱战恢复循环三个开关。骑乘优先脱离，必要时应战，可临时使用 WrathCombo，无法借用时尝试普攻。\n按导航能力接续飞行、水域、都市传送、步行出口和水晶中转，落地受阻时调整位置。仅有 vnavmesh 时水下路线仍需已潜水，部分特殊交通仍需 MappingTheRealm。\n按任务数据核对战斗触发区、多选一搜索、线索和指定任务道具。关闭对话且尚未提交物品或奖励时重新联系交付人。加强场景数据校验，修正批量执行的日志任务编号。",
+    "LastUpdate": 1798633271
   }
 ]
