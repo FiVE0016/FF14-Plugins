@@ -3,13 +3,13 @@
     "Author": "FiVE0016",
     "Name": "AETHER GHOST",
     "InternalName": "LocalToolkit",
-    "AssemblyVersion": "1.0.10.246",
+    "AssemblyVersion": "1.0.10.247",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "Punchline": "把常用插件窗口收进一组页签。调设置时展开，回到游戏时点一下角落的三角形。",
     "Description": "与 Daily Routines（DR）不兼容，请勿同时启用。\n\n输入 /windowfix，进入「窗口管理 → 窗口与组合」，把所有可托管的插件窗口加入同一组合。\n在「行为设置」开启「最大化或全屏时隐藏到屏幕角落」。将组合最大化或切到无边框全屏，点右上角的半透明三角形就能收起整组，再点原处回到刚才的页签。三角形的颜色、透明度和位置都能自己选。把屏幕留给游戏，需要调设置时再展开。\n\n自动攻击明明已经关掉了，为什么仍会出手？\n如果 AETHER GHOST 和 BossMod Reborn 都开启了自动攻击，AETHER GHOST 会把两个开关列在同一页。你可以只关掉其中一项，也能在「恢复记录」里单独恢复。在原插件里改过的开关，还能到「外部变更」核对。\n\n职业热键栏　换职业时，同类技能共用键位。当前职业没有的技能显示禁止图标，原有配置照常保留。\n轨道转移　跨服、回旅馆、按地址前往住宅，也可前往分队兵营和军票柜台。优先使用 SPARROW 和游戏交通，寻路失败或不可用时可改用探路者。\n战斗协调　配合 BossMod Reborn 和 WrathCombo 调整近战身位，读条遇到危险时判断能否滑步离开。\n\n输入 /windowfix 打开，在「诊断与维护」查看重复功能和故障回放。/agtravel stop 停止旅行，已提交的传送或排队可能仍需在游戏中取消。\n与修理 NPC 交互时，默认可能花费金币自动修理。可在「道具与收纳 → 自动修理」关闭。\n第三方插件存在账号处罚风险。启用前请查看使用说明与非商业许可。",
     "RepoUrl": "https://github.com/FiVE0016/FF14-Plugins/tree/main/AetherGhost",
-    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Plugins/58ba3f6d1f47fc13b4ab5b050c588992d3ff30ee/AetherGhost/images/icon.png",
+    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Plugins/b474066cf4eb6fa9fbfc21e2ea028246eee296a0/AetherGhost/images/icon.png",
     "Tags": [
       "AETHER GHOST",
       "工具",
@@ -18,10 +18,10 @@
     ],
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Plugins/releases/download/AetherGhost-v1.0.10.246/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Plugins/releases/download/AetherGhost-v1.0.10.246/latest.zip",
-    "Changelog": "兼容性提醒：与 Daily Routines（DR）不兼容，请勿同时启用。\n\n前往旗标统一用 /agflag。启用自动骑乘和飞行后，已解锁飞行的区域近距离也会尝试起飞。搭配新版 SPARROW，可在确认安全落点后自动降落，另可开启「抵达旗标后下马」。\n都市和同一住宅小区内会比较直达与免费小水晶，支持主区和扩建区。最短耗时可能使用付费大水晶。组队传送由队友自行决定是否跟随。\n优化单击任务报名、取消后的勾选显示和按址前往的历史、收藏、备注。改善进本自动移动、复活后的机制处理及窗口管理。",
-    "LastUpdate": 1798858778
+    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Plugins/releases/download/AetherGhost-v1.0.10.247/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Plugins/releases/download/AetherGhost-v1.0.10.247/latest.zip",
+    "Changelog": "与 Daily Routines（DR）不兼容，请勿同时启用。\n\n收紧旗标抵达范围，地面为 1 米，飞行和潜水为 1.5 米。搭配新版 SPARROW，遇到障碍只能停在附近时会提示剩余距离。\n改进水晶与房门的交互距离判断，区分抵达住宅定位点和可以操作房门两种状态。",
+    "LastUpdate": 1798883837
   },
   {
     "Author": "FiVE0016",
@@ -50,13 +50,13 @@
     "Author": "FiVE0016",
     "Name": "WAYFINDER",
     "InternalName": "Wayfinder",
-    "AssemblyVersion": "1.0.0.116",
+    "AssemblyVersion": "1.0.0.122",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "Punchline": "你负责选择任务，剩下的交给 WAYFINDER。从当前进度接着做，按地图批量执行，自动续接系列任务。",
     "Description": "与 Daily Routines（DR）不兼容，请勿同时启用。\n\n五位村民已经问过三位，还记得剩下哪两位吗？\n在《村民们的想法》里，即使中途离开，WAYFINDER 也能读取游戏记录的逐人进度，找出还没问过的两位，带你接着做。\n\n实时解析　结合国服任务原文、角色进度和现场目标判断下一步，不依赖 Questionable 的预设路线。\n动态寻路　任务移动优先使用 SPARROW，结合游戏交通，寻路失败或不可用时可改用探路者。按费用和组队设置核实交通，遇阻时尝试换位或重新规划。\n野外战斗　骑乘遇敌优先继续赶路，受阻时应战。讨伐任务按当前阶段找怪，可借用 WrathCombo 或 Rotation Solver Reborn，结束后交还控制。\n任务前置与清图　按角色进度和全职业等级追溯前置，折叠受阻的后续任务。清图优先核实现场标记，可按设置前往副本解锁入口。碰到需要进本的步骤先保留进度，转做下一项。\n系列任务接续　交付后检查下一环，满足条件时自动接取并继续。\n剧情节奏　按字数留出阅读时间，自动翻页。也可以单独开启接取时快速跳过。\n\n输入 /wf 或 /wayfinder 打开。新接普通任务默认可能自动出发。用 /wf settings 调整接取、对话、续接和费用策略。关窗后仍可执行，点击「停止执行」或输入 /wf stop 停止。\n第三方插件存在账号处罚风险。启用前请查看使用说明与非商业许可。",
     "RepoUrl": "https://github.com/FiVE0016/FF14-Plugins/tree/main/Wayfinder",
-    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Plugins/58ba3f6d1f47fc13b4ab5b050c588992d3ff30ee/Wayfinder/Wayfinder/images/icon.png",
+    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Plugins/b474066cf4eb6fa9fbfc21e2ea028246eee296a0/Wayfinder/Wayfinder/images/icon.png",
     "Tags": [
       "任务",
       "寻路",
@@ -64,16 +64,16 @@
     ],
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Wayfinder-v1.0.0.116/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Wayfinder-v1.0.0.116/latest.zip",
-    "Changelog": "兼容性提醒：与 Daily Routines（DR）不兼容，请勿同时启用。\n\n改进当前地图的接取判定、前置任务追溯、职业条件和副本解锁识别。优化都市传送和多人组队时的个人传送。\n「自动跳过所有对话」覆盖已核实的任务接取和副本解锁对白。执行记录默认作为普通页面，在设置中可以改为独立窗口。\n部分任务已内置短程寻路，现阶段仍优先使用 SPARROW。待各项功能完成后，再评估是否改用探路者。",
-    "LastUpdate": 1798858959
+    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Wayfinder-v1.0.0.122/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Wayfinder-v1.0.0.122/latest.zip",
+    "Changelog": "与 Daily Routines（DR）不兼容，请勿同时启用。\n\n新增可搜索的任务黑名单。可从全部任务、当前地图、已接任务和任务详情等页面直接管理。加入后会跳过自动接取和后续自动执行，保留已有进度。\n改进搜索区道具使用及多组目标的识别，优先前往尚未完成的具体目标。普通对白卡住时会复核并尝试翻页。执行记录补充当前目标、选点依据、受阻原因和下一步。\n搭配新版 SPARROW，接近室内人物时会尝试在屋外落地，再沿可走路线接近。受阻后尝试更换方向。复杂建筑的进门效果仍需实战验证。",
+    "LastUpdate": 1798883865
   },
   {
     "Author": "FiVE0016",
     "Name": "SPARROW",
     "InternalName": "Sparrow",
-    "AssemblyVersion": "0.2.0.30",
+    "AssemblyVersion": "0.2.0.34",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "Punchline": "导航设置、路线图与行程回放。",
@@ -84,12 +84,12 @@
       "导航",
       "避怪"
     ],
-    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Plugins/58ba3f6d1f47fc13b4ab5b050c588992d3ff30ee/Sparrow/Sparrow/images/icon.png",
+    "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Plugins/b474066cf4eb6fa9fbfc21e2ea028246eee296a0/Sparrow/Sparrow/images/icon.png",
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "兼容性提醒：与 Daily Routines（DR）不兼容，请勿同时启用。\n\n配合 AETHER GHOST 的 /agflag，核实安全落脚点后尝试自动降落。改进浅滩入水、上岸与飞行避障。\n移除路线图上的四个重复操作按钮。可用 /sparrow preview flag 预览旗标路线，预览时角色留在原地。\n部分任务的短程寻路已内置到 WAYFINDER，现阶段仍优先使用 SPARROW，后续再评估是否改用探路者。",
-    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Sparrow-v0.2.0.30/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Sparrow-v0.2.0.30/latest.zip",
-    "LastUpdate": 1798858986
+    "Changelog": "与 Daily Routines（DR）不兼容，请勿同时启用。\n\n提前准备下一段飞行路线，减少短暂加载地形和调整落点时的停顿。接近旗标时可提前缓降，受阻时向 AETHER GHOST 报告实际停靠位置。\n细化地面寻路和转角避障。配合新版 WAYFINDER，优先选择能步行接近室内目标的屋外落点，近处有墙时尝试绕行至入口。复杂建筑仍需实测。\n路线图默认显示同层地面与轮廓，隐藏采样点。回放增加地形分析，可手动清空临时避障修正。",
+    "DownloadLinkInstall": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Sparrow-v0.2.0.34/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/FiVE0016/FF14-Plugins/releases/download/Sparrow-v0.2.0.34/latest.zip",
+    "LastUpdate": 1798883892
   }
 ]
