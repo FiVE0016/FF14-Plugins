@@ -41,6 +41,8 @@ internal sealed unsafe partial class PvpLimitSound
         {
             if (!PvpClientCompatibility.SupportsLayout(version, typeof(AddonLimitBreak).Assembly.GetName().Version))
                 return 0;
+            detail = "极限槽窗口或槽量结构不符";
+            if (!PvpClientCompatibility.LimitLayout) return 0;
             using var process = Process.GetCurrentProcess();
             using var module = process.MainModule;
             detail = "游戏模块不符";

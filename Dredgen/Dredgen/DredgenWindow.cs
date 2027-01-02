@@ -14,8 +14,9 @@ internal sealed partial class DredgenWindow(ToolboxPreferences preferences, PvpC
     private static readonly string Version = typeof(DredgenWindow).Assembly.GetName().Version?.ToString() ?? "";
 
     private static readonly HelpTopic[] Topics = ToolboxHelp.Sections.SelectMany(s => s.Topics).ToArray();
-    private enum View { Battle, Favorites, Manual, Guide }
+    private enum View { Battle, Favorites, Manual }
     private const string GuideTitle = "新手教程";
+    private int manualPage;
     internal StarterGuide? Guide { get; init; }
     private readonly PvpWorldMap worldMap = new()
     {
@@ -45,22 +46,18 @@ internal sealed partial class DredgenWindow(ToolboxPreferences preferences, PvpC
 
     internal void Open()
     {
-        if (view == View.Guide) LeaveGuide();
         open = focus = true;
     }
 
-    internal void OpenGuide()
-    {
-        Navigate(View.Guide);
-        Guide?.Restart();
-        scrollToStart = true;
-        open = focus = true;
-    }
+    internal void OpenGuide() => OpenManual(1);
 
-    private void LeaveGuide()
+    private void OpenManual(int page)
     {
-        SelectPage(MaintenancePanel.PvpPage.Jobs);
+        Navigate(View.Manual);
+        manualPage = page;
+        if (page == 1) Guide?.Restart();
         scrollToStart = true;
+        Open();
     }
 
     internal void ToggleQuick() => focusQuick = combat.QuickOpen = !combat.QuickOpen;
@@ -100,10 +97,9 @@ internal sealed partial class DredgenWindow(ToolboxPreferences preferences, PvpC
             Open();
             return;
         }
-        if (command is "help" or "manual" or "使用说明")
+        if (command is "help" or "manual" or "使用说明" or "功能介绍" or "更新历史" or "致谢" or "插件推荐")
         {
-            Navigate(View.Manual);
-            Open();
+            OpenManual(command switch { "更新历史" => 2, "致谢" => 3, "插件推荐" => 4, _ => 0 });
             return;
         }
         var topic = command switch
@@ -148,6 +144,7 @@ internal sealed partial class DredgenWindow(ToolboxPreferences preferences, PvpC
         alternateSearch = !alternateSearch;
         focusSearch = false;
         view = next;
+        if (next == View.Manual) manualPage = 0;
         resetSearchScroll = false;
         returnQuery = null;
         search = "";
@@ -208,7 +205,7 @@ internal sealed partial class DredgenWindow(ToolboxPreferences preferences, PvpC
             ToolboxUi.Favorite = DrawFavorite;
             MaintenancePanel.BossStatus = bossStatus;
             if (open) DrawSettings();
-            if (!open && view == View.Guide) LeaveGuide();
+            if (!open && view == View.Manual && manualPage == 1) Navigate(View.Battle);
             if (combat.QuickOpen) DrawQuick();
         }
         finally

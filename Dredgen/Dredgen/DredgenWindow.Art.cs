@@ -30,7 +30,6 @@ internal sealed partial class DredgenWindow
         var (_, _, _, name, subtitle) = Navigation[(int)(view == View.Manual
             ? MaintenancePanel.PvpPage.Manual : MaintenancePanel.ActivePage)];
         if (!string.IsNullOrWhiteSpace(search)) (name, subtitle) = ("搜索结果", "按功能、技能或命令查找");
-        else if (view == View.Guide) (name, subtitle) = (GuideTitle, "循环设置、手动操作与战斗记录");
         else if (view == View.Favorites) (name, subtitle) = ("我的收藏", "常用功能与设置");
         var end = start + new Vector2(width, height);
         var text = start + new Vector2(pad + .65f * em, .5f * height);

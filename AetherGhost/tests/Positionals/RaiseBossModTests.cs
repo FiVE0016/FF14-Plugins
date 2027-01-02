@@ -8,6 +8,48 @@ internal static class RaiseBossModTests
     private const BindingFlags Static = BindingFlags.NonPublic | BindingFlags.Static;
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+    // Use an isolated, in-memory ConfigRoot with only the action tweaks node.
+    // No plugin, IPC provider, config file or game service is started.
+    private static void CheckManualSettings(Assembly boss, Assembly toolkit, Action<bool, string> check)
+    {
+        var prefix = toolkit.GetType("LocalToolkit.BossManualSettings", true)!
+            .GetMethod("ConfigPrefix", Static)!.CreateDelegate<Func<Assembly, string?>>();
+        check(prefix(toolkit) == null, "never use BMR config IPC with an unknown provider");
+        var revision = boss.GetName().Version!.Revision;
+        if (revision is not (39 or 40))
+        {
+            check(prefix(boss) == null, "older BMR has no verified temporary settings contract");
+            return;
+        }
+        Type B(string name) => boss.GetType("BossMod." + name, true)!;
+        check(prefix(boss) == (revision == 39 ? "BossMod.Config." : "BossModReborn.Config."),
+            "use the provider's own IPC namespace for temporary settings");
+        var root = B("ConfigRoot");
+        var tweaks = B("ActionTweaksConfig");
+        var config = Activator.CreateInstance(root)!;
+        root.GetMethod("RegisterNode", Instance)!.Invoke(config, [tweaks,
+            Activator.CreateInstance(tweaks), Activator.CreateInstance(tweaks)]);
+        var find = root.GetMethod("TryFind", Instance)!;
+        var get = root.GetMethod("GetValue", Instance)!;
+        var set = root.GetMethod("SetTemporary", Instance)!;
+        var clear = root.GetMethod("ClearTemporary", Instance, [typeof(string)])!;
+        var stored = root.GetMethod("IsStored", Instance, [B("ConfigSetting")])!;
+        foreach (var key in new[] { "UseManualQueue2", "PreferMouseover", "SmartTargeting" })
+        {
+            object?[] args = ["actions.tweaks." + key, null];
+            check(find.Invoke(config, args) is true, "resolve BMR action tweak " + key);
+            var setting = args[1]!;
+            var before = (bool)get.Invoke(config, [setting])!;
+            var saved = stored.Invoke(config, [setting]);
+            check(set.Invoke(config, ["other", setting, before]) is true &&
+                set.Invoke(config, ["toolkit", setting, !before]) is true &&
+                Equals(get.Invoke(config, [setting]), !before), "apply BMR temporary setting " + key);
+            check(clear.Invoke(config, ["toolkit"]) is 1 && Equals(get.Invoke(config, [setting]), before) &&
+                clear.Invoke(config, ["other"]) is 1 && Equals(stored.Invoke(config, [setting]), saved),
+                "clear only our temporary BMR owner without persisting " + key);
+        }
+    }
+
     internal static void Run(Assembly boss, Assembly rotations, Assembly toolkit, Action<bool, string> check)
     {
         var adapter = toolkit.GetType("LocalToolkit.RaiseBossMod", true)!;
@@ -15,6 +57,7 @@ internal static class RaiseBossModTests
         check(!supports(boss, toolkit) && !supports(toolkit, rotations), "raise rejects mismatched assemblies");
         if (boss.GetName().Name == "BossModReborn")
         {
+            CheckManualSettings(boss, toolkit, check);
             var queueMethod = toolkit.GetType("LocalToolkit.RaiseWrath", true)!.GetMethod("QueueMethod", Static)!;
             var method = (MethodInfo)queueMethod.Invoke(null, [boss])!;
             var gate = toolkit.GetType("LocalToolkit.RaiseManualQueue", true)!;

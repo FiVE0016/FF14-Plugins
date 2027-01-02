@@ -6,7 +6,7 @@ namespace LocalToolkit;
 // strings and Loc.Update replaces the whole dictionary on a language change.
 internal sealed class BossModRebornTranslation : IPluginTranslation
 {
-    private readonly Dictionary<string, string> words = TranslationResource.Read<Dictionary<string, string>>("BossModReborn");
+    private readonly Dictionary<string, string> words;
     private readonly PropertyInfo language;
     private readonly FieldInfo table;
     private bool disposed;
@@ -17,8 +17,15 @@ internal sealed class BossModRebornTranslation : IPluginTranslation
         if (!BossModRotationBuild.IsReborn(plugin))
             throw new InvalidOperationException("此版 BMR 尚未核对，保留原生中文。");
         var type = plugin.GetType("BossMod.Loc", true)!;
-        language = type.GetProperty("Current", BindingFlags.Public | BindingFlags.Static)!;
-        table = type.GetField("_table", BindingFlags.NonPublic | BindingFlags.Static)!;
+        if (type.GetProperty("Current", BindingFlags.Public | BindingFlags.Static) is not { CanRead: true } current ||
+            current.PropertyType != plugin.GetType("BossMod.UILanguage") || !current.PropertyType.IsEnum ||
+            !Enum.IsDefined(current.PropertyType, "ChineseSimplified") ||
+            type.GetField("_table", BindingFlags.NonPublic | BindingFlags.Static) is not { IsInitOnly: false } target ||
+            target.FieldType != typeof(Dictionary<string, string>))
+            throw new InvalidOperationException("BMR 语言或译文表结构不匹配，保留原生中文。");
+        language = current;
+        table = target;
+        words = TranslationResource.Read<Dictionary<string, string>>("BossModReborn");
         Refresh();
     }
 

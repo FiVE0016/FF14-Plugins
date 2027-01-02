@@ -1,5 +1,5 @@
-using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using LocalToolkit.Styling;
 
 namespace LocalToolkit;
 
@@ -47,7 +47,8 @@ internal static partial class ToolboxHelp
         "默认开启。自动循环发现附近敌人使用军用圣灵药时，优先用最快能命中的攻击打断。需要同时开启圣灵药优先。",
         [
             "暂时看不见也会继续追同一人。接近时优先使用能拉近距离的位移，保留站点和危急保命判断。位移与冲刺各自遵循开关。",
-            "非副本决斗的通畅近路优先使用探路者，失败后改用 SPARROW。战场或需要绕障时优先由 SPARROW 提供可核对的路线。按 WASD 或其他操作接管时暂让移动，空闲后复核当前读条和位置，不会补发已用的追击位移。",
+            "地面追击优先使用 SPARROW，先核对路径再移动。SPARROW 不可用或寻路失败时，在支持的非副本区域尝试探路者。目标移位后重新核对目的地。",
+            "按 WASD 或其他操作接管时暂让移动，空闲后复核当前读条和位置，不会补发已用的追击位移。",
             "读条取消或结束会停止本次追击。不会切换目标栏，也不会保证每次都能及时打断。",
         ],
         Scope: "仅自动循环。关闭后恢复通常的手选与圣灵药优先顺序。");
@@ -900,7 +901,7 @@ internal static partial class ToolboxHelp
         "输入 /ltpvp stats 或打开「统计」，查看 DREDGEN 尝试、确认、拒绝、未确认、命中人次和伤害。",
         [
             "输入 /dredgen export 或从战斗小窗进入「战斗统计」，选择一场本机记录，点「导出匿名 ZIP」。用「定位压缩包」找到文件，手动分享这一个 ZIP 即可。可查看自愈判断、移动状态和治疗效果。记录按开场计时，不附原始日志与玩家身份。",
-            "本地拒绝表示提交失败。游戏拒绝记录支持原版 BossMod 7.5.8.25、7.5.8.26、7.5.8.29 和 Reborn 7.5.8.37、7.5.8.39。读条取消或缺少回执时记为未确认。",
+            "本地拒绝表示提交失败。游戏拒绝记录支持原版 BossMod 7.5.8.25、7.5.8.26、7.5.8.29 和 Reborn 7.5.8.37、7.5.8.39、7.5.8.40。读条取消或缺少回执时记为未确认。",
             "循环检查按次数统计。同一次停顿可能被检查多次，推荐变化、重新选敌和图标变化均不代表已施放技能。",
             "复盘时请区分 DREDGEN 自动提交、技能请求、游戏确认、伤害效果回执和目标效果确认。伤害回执无法单独证明目标实际扣除了多少 HP。",
             "按造成正伤害的目标人次计数。自己的炮塔伤害归入放置技能，野火爆炸归入野火。没有记录到的持续伤害不计入。",
@@ -961,34 +962,45 @@ internal static partial class ToolboxHelp
         ];
     }
 
-    internal static void DrawManual() => DrawGuide(null);
+    private static int embeddedPage;
 
-    internal static void DrawGuide(Action<HelpTopic>? visit)
+    internal static void DrawManual() => DrawGuide(ref embeddedPage, null, null);
+
+    internal static void DrawGuide(ref int page, StarterGuide? guide, Action<HelpTopic>? visit) =>
+        GuideTabs.Draw(ref page, guide, () => DrawTopics(visit), DrawHistory);
+
+    private static void DrawHistory()
     {
-        if (!ImGui.BeginTabBar("##DredgenManualTabs")) return;
-        try
-        {
-            Page("功能说明", false);
-            Page("插件推荐", true);
-        }
-        finally { ImGui.EndTabBar(); }
-
-        void Page(string label, bool recommendations)
-        {
-            if (!ImGui.BeginTabItem(label)) return;
-            try
-            {
-                var visible = ImGui.BeginChild("##manualContent", Vector2.Zero, false);
-                try
-                {
-                    if (!visible) return;
-                    if (recommendations) CompanionPlugins.Draw();
-                    else DrawTopics(visit);
-                }
-                finally { ImGui.EndChild(); }
-            }
-            finally { ImGui.EndTabItem(); }
-        }
+        ToolboxUi.Section("1.0.0.102   ·   雷达射程输入");
+        ImGui.TextWrapped("修复按住 Ctrl 点击「统一增减」滑条后无法输入数字的问题。支持正负值，回车或移开焦点后保存。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.101   ·   战场兼容");
+        ImGui.TextWrapped("适配橙月 ClientStructs 9871 的前线位置、地图标记和极限技满槽音效。BossMod Reborn 7.5.8.40 可用于骑乘队列、战场据点、技能回执和雪精的祝福区域判断。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.100   ·   使用说明");
+        ImGui.TextWrapped("五步教程现已收进「使用说明」。首次使用或更新后自动打开一次，可用 /dredgen guide 重看。插件订阅与兼容公告见「插件推荐」。");
+        ImGui.TextWrapped("三套主题的标题花纹会从底色逐渐显现，沿用你保存的配色和透明度。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.99   ·   圣灵药追击");
+        ImGui.TextWrapped("追击优先用 SPARROW。若无法使用或寻路失败，在支持的非副本区域尝试探路者。主动取消或导航占用时不会切换。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.98   ·   追击路线");
+        ImGui.TextWrapped("目标移动时更新追击路线，检查距离、高差和剩余追击时间。战场内可借助 SPARROW 绕开障碍。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.97   ·   教程入口");
+        ImGui.TextWrapped("调整教程入口的主题色和悬停反馈，减少菜单上的常驻色块。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.96   ·   前线标记");
+        ImGui.TextWrapped("补齐蓝月前线标记和极限槽识别。使用说明中新增插件介绍与订阅地址。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.95   ·   移动记录");
+        ImGui.TextWrapped("在本机记录技能转向、位移和追击请求。移动记录不计入对局统计或匿名战报。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.94   ·   五步教程");
+        ImGui.TextWrapped("新增职业设置、自动循环、手动极限技、选敌与突进、匿名战报导出五步教程。");
+        ImGui.Spacing();
+        ToolboxUi.Section("1.0.0.93   ·   手动极限技");
+        ImGui.TextWrapped("在职业页和战斗小窗增加全职业自动极限技开关。可用 /dredgen lb off 将极限技留给自己。");
     }
 
     private static void DrawTopics(Action<HelpTopic>? visit)

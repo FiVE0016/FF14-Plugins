@@ -68,7 +68,7 @@ internal sealed unsafe partial class PvpCombatModule
             return;
         }
         var step = PvpPursuitStep.Interrupted;
-        try { step = pvpGround.Watch(player.Position); }
+        try { step = pvpGround.Watch(player.Position, enemy.Position, now); }
         catch (Exception ex)
         {
             if (Preferences.Current.PvpOffenseDiagnostics)
@@ -85,6 +85,7 @@ internal sealed unsafe partial class PvpCombatModule
         if (f.Pursuit == null) { EndElixirPursuit(); return; }
         if (pursuitId == f.Pursuit.GameObjectId) return;
         EndElixirPursuit();
+        pvpGround?.BeginPursuit();
         pursuitId = f.Pursuit.GameObjectId;
         pursuitZone = client.TerritoryType;
         pursuitOwner = f.Player.EntityId;

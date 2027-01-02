@@ -19,7 +19,8 @@ internal sealed class MarketPriceModule : IDisposable
     internal int CachedResults => lookup.CachedResults;
     private ulong lastRaw;
     private uint item;
-    private bool hasHq, active, disposed, observedSplit, observedSingle;
+    private bool hasHq, active, observedSplit, observedSingle;
+    private volatile bool disposed;
     private long resumeAt;
 
     internal MarketPriceModule(ToolboxPreferences preferences, IDalamudPluginInterface pi, IGameGui gui,
@@ -37,6 +38,12 @@ internal sealed class MarketPriceModule : IDisposable
         log.Information("[国服比价] 物品悬停 {Enabled}，普通和优质分开显示 {Split}。",
             preferences.Current.MarketHover, preferences.Current.MarketSplitQuality);
     }
+
+    // Sales pass a verified base item ID and poll independently of the tooltip.
+    internal MarketResult SaleQuote(uint item, long now) =>
+        disposed ? MarketResult.Unavailable : lookup.SaleQuote(item, now);
+
+    internal void CancelSaleQuote() => lookup.CancelSaleQuote();
 
     private void Identify(ulong raw)
     {

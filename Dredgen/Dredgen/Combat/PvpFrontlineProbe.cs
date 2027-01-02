@@ -2,7 +2,10 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using FFXIVClientStructs.FFXIV.Client.Game.InstanceContent;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using static LocalToolkit.PvpClientCompatibility;
 
 namespace LocalToolkit;
 
@@ -44,10 +47,29 @@ internal static unsafe class PvpFrontlineProbe
         internal int Unconfirmed => Valid - Enemy;
     }
 
-    internal static bool Supported(string? version) =>
-        PvpClientCompatibility.SupportsLayout(version, StructsVersion) &&
-        sizeof(ContentDirector) == 3376 && sizeof(MapMarkerData) == 80 &&
-        sizeof(Slot) == 24 && SlotStart + Capacity * sizeof(Slot) == SlotEnd;
+    // Shared by the director reader, published markers and map badge replacement.
+    // Check the typed fields adjacent to the private slot and node data once per load.
+    private static readonly bool MapLayout =
+        sizeof(Slot) == 24 && SlotStart + Capacity * sizeof(Slot) == SlotEnd &&
+        Matches<ContentDirector>(3376, (nameof(ContentDirector.ContentId), 736)) &&
+        Matches<AgentMap>(83176, (nameof(AgentMap.EventMarkersPtrs), 208), (nameof(AgentMap.EventMarkers), 232),
+            (nameof(AgentMap.CurrentTerritoryId), 23072), (nameof(AgentMap.CurrentMapId), 23076)) &&
+        Matches<MapMarkerData>(80, (nameof(MapMarkerData.IconId), 16), (nameof(MapMarkerData.Position), 28),
+            (nameof(MapMarkerData.MapId), 48), (nameof(MapMarkerData.TerritoryTypeId), 66)) &&
+        Matches<AddonAreaMap>(2016, (nameof(AddonAreaMap.ComponentMap), 576), (nameof(AddonAreaMap.AreaMap), 936)) &&
+        Matches<Atk2DAreaMap>(168, (nameof(Atk2DAreaMap.MarkerMemory), 144), (nameof(Atk2DAreaMap.MarkerMemorySize), 152)) &&
+        Matches<Atk2DAreaMap.AreaMapMarker>(56, (nameof(Atk2DAreaMap.AreaMapMarker.NodeContainer), 0),
+            (nameof(Atk2DAreaMap.AreaMapMarker.X), 20), (nameof(Atk2DAreaMap.AreaMapMarker.Y), 22)) &&
+        Matches<AtkComponentMap>(1056, (nameof(AtkComponentMap.NumMarkersType0), 940),
+            (nameof(AtkComponentMap.NumMarkersType4), 956), (nameof(AtkComponentMap.MarkerNodeContainerMemoryType0), 960),
+            (nameof(AtkComponentMap.MarkerNodeContainerMemoryType4), 992)) &&
+        Matches<MapMarkerNodeContainer>(136, ("Unk80", 128)) &&
+        Matches<AddonNaviMap>(14992, (nameof(AddonNaviMap.NaviMap), 568)) &&
+        Matches<Atk2DNaviMap>(4944, ("_naviMapMarkers", 80)) &&
+        Matches<NaviMapMarker>(48, (nameof(NaviMapMarker.ComponentNode), 16),
+            (nameof(NaviMapMarker.X), 36), (nameof(NaviMapMarker.Y), 38));
+
+    internal static bool Supported(string? version) => SupportsLayout(version, StructsVersion) && MapLayout;
 
     // TerritoryType -> (Map, ContentFinderCondition.Content). Rival Wings,
     // Crystalline Conflict and arbitrary ContentDirectors must never reach the block.

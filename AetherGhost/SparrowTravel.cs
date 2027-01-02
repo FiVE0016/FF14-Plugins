@@ -50,6 +50,8 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
         internal uint PendingTerritory => Transferring ? quote!.Territory : 0u;
         internal bool Moving => ticket != 0;
         internal bool LocalWalkFailed { get; private set; }
+        internal bool RouteFailed { get; private set; }
+        internal (uint Area, Vector3 Point) Target => (zone, destination);
         internal string Status { get; private set; } = $"SPARROW 正在核对前往{label}的路线。";
 
         internal bool Resolve()
@@ -67,8 +69,10 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
         private bool Current => owner.Manager.SparrowProvider == provider &&
             endpoint.TryGetTarget(out var original) && ReferenceEquals(original, owner.state.Handler);
 
-        private Result End(string text)
+        private Result End(string text, bool routeFailed = false)
         {
+            // Cancellations, manual input and pending transfers are not routing failures.
+            RouteFailed = routeFailed;
             Status = text;
 #if JOURNAL
             JourneyJournal.Note("SPARROW 路段中断", ticket != 0 ? "未核实抵达" :
@@ -130,7 +134,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
                 }
                 LocalWalkFailed = phase == 3 && !flag && !flight && area == origin && area == zone &&
                     !blocked && !crystals.ConfirmPending && CanTravel(engines, swimming);
-                return End($"SPARROW 未抵达{label}，未重复提交。");
+                return End($"SPARROW 未抵达{label}，未重复提交。", routeFailed: phase is 2 or 3);
             }
             if (Handler<Func<bool>>(owner.ready, provider)?.Invoke() != true)
                 return End("SPARROW 已关闭外部控制或暂不可用。");
@@ -151,7 +155,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
             {
                 if (area != origin || blocked && ride?.Pending != true || crystals.ConfirmPending)
                     return End("区域或角色状态已变化，已停止。");
-                if (waiting && now - started > 30_000) return End("等待 SPARROW 出口数据超时。");
+                if (waiting && now - started > 30_000) return End("等待 SPARROW 出口数据超时。", routeFailed: true);
                 // No dispatch has taken place. Let the original travel policy
                 // handle unsupported itineraries just as it does with warm maps.
                 if (waiting && !Resolve()) return Result.Unavailable;
@@ -179,7 +183,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
             // scene is still streaming. Keep the landing receipt until ready.
             if (!CanTravel(engines, swimming) && (swimming || ride?.Flying != true))
             {
-                if (sent == 0 && now - started > 30_000) return End("等待 SPARROW 路线就绪超时。");
+                if (sent == 0 && now - started > 30_000) return End("等待 SPARROW 路线就绪超时。", routeFailed: true);
                 Status = swimming ? "等待 SPARROW 水面路线就绪。" : "等待 SPARROW 核实目的地地面。";
                 return Result.Pending;
             }
@@ -212,7 +216,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
                         JourneyJournal.Note("SPARROW 飞行未受理", "核对地面状态", true);
 #endif
                         if (!ride.GroundSafe || !owner.Manager.Poll(true).CanSubmit(NavigationEngine.Sparrow))
-                            return End("未确认可用的飞行或地面路线，已停止。");
+                            return End("未确认可用的飞行或地面路线，已停止。", routeFailed: true);
                         break;
                 }
             }
@@ -228,7 +232,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
 #endif
             if (Handler<Func<uint, Vector3, float, bool, ulong>>(owner.travel, provider) is not { } send ||
                 (ticket = send(zone, destination, tolerance, flag)) == 0)
-                return End($"SPARROW 未接收前往{label}的路线，已停止。");
+                return End($"SPARROW 未接收前往{label}的路线，已停止。", routeFailed: true);
 #if JOURNAL
             JourneyJournal.Link(ticket, swimming ? "SPARROW 水面续行" : flag ? "SPARROW 旗标步行" : "SPARROW 目的地步行");
 #endif

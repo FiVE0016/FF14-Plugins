@@ -12,7 +12,6 @@ internal sealed partial class WindowManagerModule
     private void RegisterDiagnostics()
     {
         maintenance.Add("重复功能", DrawOverlaps);
-        maintenance.Add("最近事件", DrawStatusPanels);
 #if JOURNAL
         maintenance.Add("故障回放", DrawJourneyCenter);
 #endif

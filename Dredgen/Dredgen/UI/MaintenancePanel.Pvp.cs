@@ -653,7 +653,7 @@ internal static partial class MaintenancePanel
             ToolboxHelp.PvpSnowBlessing.Title, static c => c.PvpSnowBlessing,
             static (c, value) => c.PvpSnowBlessing = value, ref pvpBlessingSaveError);
         if (hints.Reborn != null)
-            CombatNote("识别外部手动队列也需要 BossMod Reborn 7.5.8.39。自动战斗、骑乘和战术地图可独立使用。");
+            CombatNote("识别外部手动队列也需要 BossMod Reborn 7.5.8.39 或 7.5.8.40。自动战斗、骑乘和战术地图可独立使用。");
     }
 
     private static void DrawPvpFocus(ToolboxPreferences preferences) =>

@@ -5,6 +5,19 @@ namespace LocalToolkit;
 
 internal sealed partial class QuickWorldVisit
 {
+    private (uint Area, Vector3 Point)? failedSparrowLeg;
+
+    // A failed ticket only swaps the next attempt at this waypoint. A fresh
+    // destination, including the next leg of a house trip, starts on SPARROW.
+    private bool TryWaypoint(long now, uint area, Vector3 point, float range, string label, uint crystal)
+    {
+        var retry = failedSparrowLeg is { } old && old.Area == area && Vector3.DistanceSquared(old.Point, point) < 1;
+        failedSparrowLeg = null;
+        bool Primary() => TrySparrow(area, point, range, label, crystal);
+        bool Backup() => TryAlternateWaypoint(now, area, point, range, label, crystal);
+        return retry ? Backup() || Primary() : Primary() || Backup();
+    }
+
     private readonly HousingMenu wardMenu;
     private readonly HousingNetwork housingNetwork;
     private enum HouseStep { Start, AtHub, WardMenu, Ward, AtShard, Network, Street, AtDoor }
@@ -49,6 +62,7 @@ internal sealed partial class QuickWorldVisit
             if (journey != Trip.House) return;
         }
         residence = new(address, door);
+        RememberAddress(player.ContentId, address);
 #if JOURNAL
         JourneyJournal.Note("住宅地址已核实", target.Id == 0 ? "同服出发" : "先跨服再续行");
 #endif
@@ -215,8 +229,8 @@ internal sealed partial class QuickWorldVisit
 #endif
                 if (client.TerritoryType != city.CityZone || Vector3.Distance(actor.Position, city.Point) > 5)
                 {
-                    if (!TrySparrow(city.CityZone, city.Point, 5, city.City + "大水晶", city.Hub))
-                        End("未找到前往主城的可用路线，请检查 SPARROW、组队、传送解锁和费用设置。");
+                    if (!TryWaypoint(now, city.CityZone, city.Point, 5, city.City + "大水晶", city.Hub))
+                        End("未找到前往主城的可用路线，请检查寻路插件、组队、传送解锁和费用设置。");
                     return;
                 }
             }
@@ -259,7 +273,7 @@ internal sealed partial class QuickWorldVisit
 #endif
                 if (Vector3.Distance(actor.Position, shard) > 2)
                 {
-                    if (!TrySparrow(city.Zone, shard, 2, "住宅区小水晶", 0) && !ChangeHouseLeg(now))
+                    if (!TryWaypoint(now, city.Zone, shard, 2, "住宅区小水晶", 0) && !ChangeHouseLeg(now))
                     { trip.UsedNetwork = false; End("未找到前往住宅区小水晶的地面路线。"); }
                     return;
                 }
@@ -279,7 +293,7 @@ internal sealed partial class QuickWorldVisit
                 JourneyJournal.Note("住宅行程", "前往街道入口");
 #endif
                 trip.Street = street;
-                if (!TrySparrow(city.Zone, street, 2, "住宅街道入口", 0)) ChangeHouseLeg(now);
+                if (!TryWaypoint(now, city.Zone, street, 2, "住宅街道入口", 0)) ChangeHouseLeg(now);
                 return;
             }
         }
@@ -303,7 +317,7 @@ internal sealed partial class QuickWorldVisit
 #endif
             if (Vector3.Distance(actor.Position, trip.Door) > 2)
             {
-                if (!TrySparrow(city.Zone, trip.Door, 2, $"{city.Name} {address.Plot} 号门外", 0))
+                if (!TryWaypoint(now, city.Zone, trip.Door, 2, $"{city.Name} {address.Plot} 号门外", 0))
                     End("未找到前往房屋门外的地面路线。");
                 return;
             }

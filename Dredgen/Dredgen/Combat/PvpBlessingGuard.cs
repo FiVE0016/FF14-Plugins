@@ -33,9 +33,7 @@ internal sealed class PvpBlessingGuard : IDisposable
 
     private static FieldInfo? Bind(Assembly a)
     {
-        if (a.IsDynamic || a.GetName() is not
-            { Name: BossProvider.Reborn, Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 } })
-            return null;
+        if (!BossProvider.IsReborn39Or40(a)) return null;
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         var builder = a.GetType("BossMod.AIHintsBuilder");
         if (builder?.GetField("ignore", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)

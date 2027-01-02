@@ -41,8 +41,13 @@ internal enum GearMismatch
 
 internal static class AutoGearsetSync
 {
-    internal const long SettleMs = 500;
-    internal const long VerifyMs = 650;
+    internal static bool FullyEquipped(uint[] saved, uint[] worn)
+    {
+        if (saved.Length != AutoGearsetPlan.Count || worn.Length != saved.Length || saved[0] == 0) return false;
+        for (var i = 0; i < saved.Length; ++i)
+            if (!SlotConfirmed(i, saved, worn, -1)) return false;
+        return true;
+    }
 
     // A switch can apply a plate or change the display options with no item-level upgrade.
     // A disabled button is conclusive for display flags, which can reflect a temporary pose.

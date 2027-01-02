@@ -1,11 +1,12 @@
 using System.Collections;
 using System.Linq.Expressions;
+using System.Reflection;
 
 namespace LocalToolkit;
 
 internal sealed partial class TankBusterHint
 {
-    // Reborn 7.5.8.37 has no hit count. A single Tankbuster row can describe
+    // Reborn has no hit count. A single Tankbuster row can describe
     // even a five-hit sequence (UCOB P2BahamutsClaw). Require an independent
     // match against an active component, its target, timestamp and action ID.
     private sealed class RebornSource
@@ -15,7 +16,7 @@ internal sealed partial class TankBusterHint
         // AddAIHints reports Tankbuster with Hits=1. Excludes custom predictors,
         // other damage types and unknown skills. These are forecasts, not hits.
         // tests/Positionals/BossBusterCatalogTests.cs rebuilds this intersection.
-        private static ReadOnlySpan<uint> SingleHits =>
+        private static readonly uint[] CommonHits =
         [
             919, 1085, 1394, 1696, 1715, 2293, 3217, 3432, 4029, 5153, 5556, 6313, 6400, 7110, 7193,
             7320, 7346, 7348, 7362, 7974, 8189, 8314, 8331, 8857, 9362, 9363, 9405, 9487, 9736, 9738,
@@ -24,7 +25,7 @@ internal sealed partial class TankBusterHint
             15319, 15320, 15466, 15497, 15505, 15513, 15589, 15595, 15611, 15626, 15635, 15699, 15700, 15777, 15812,
             15823, 15831, 15949, 15950, 16031, 16964, 17356, 17433, 17488, 17860, 17873, 18203, 18276, 18281, 18601,
             18638, 18672, 18677, 19340, 19363, 19437, 19930, 20130, 20153, 20171, 20318, 20373, 20427, 20527, 20534,
-            20588, 20816, 20957, 21631, 21673, 21699, 21703, 21710, 21716, 21721, 21734, 22094, 22643, 22802, 23384,
+            20588, 20816, 20957, 21631, 21673, 21699, 21703, 21710, 21716, 21721, 21734, 22094, 22802, 23384,
             23467, 23469, 23630, 23827, 23900, 23901, 23961, 23985, 24020, 24085, 24093, 24123, 25141, 25154, 25171,
             25182, 25248, 25257, 25280, 25290, 25525, 25686, 25700, 25743, 25920, 25949, 26099, 26434, 26449, 26510,
             26535, 26997, 27007, 27078, 27273, 27304, 27323, 27348, 27361, 27379, 27441, 27477, 27617, 27981, 28368,
@@ -38,6 +39,13 @@ internal sealed partial class TankBusterHint
             46906, 46934, 46935, 47459, 48138, 48337, 48563, 49189, 50276, 50278, 50296,
         ];
 
+        // Formless Judgment moved from a 22643 cast to icon-based tracking of
+        // 22646/22645 in .40. Neither new event has a corroborated hit count.
+        private static readonly uint[] LegacyHits = CommonHits.Append(22643u).Order().ToArray();
+        private static uint[] SingleHits(Assembly assembly) =>
+            assembly.GetName().Version?.Revision is 37 or 39 ? LegacyHits : CommonHits;
+
+        private readonly uint[] singleHits;
         private readonly Type cast, instant;
         private readonly Func<object, IList?> components;
         private readonly Func<object, IList> casters, targets;
@@ -47,6 +55,7 @@ internal sealed partial class TankBusterHint
 
         internal RebornSource(BossRotationTargetAdapter.Bindings b)
         {
+            singleHits = SingleHits(b.Assembly);
             var obj = Expression.Parameter(typeof(object));
             var manager = Expression.Convert(obj, b.Update.DeclaringType!);
             var module = Expression.Property(Expression.Property(manager, "Bossmods"), "ActiveModule");
@@ -102,10 +111,10 @@ internal sealed partial class TankBusterHint
                         if (actors[j] is not { } actor) continue;
                         var (action, target, remaining) = casting(actor);
                         if (target == player && remaining is > 0 and <= 3 && time.AddSeconds(remaining) == activation &&
-                            SingleHits.BinarySearch(action) >= 0) return true;
+                            Array.BinarySearch(singleHits, action) >= 0) return true;
                     }
                 }
-                else if (instant.IsInstanceOfType(component) && SingleHits.BinarySearch(watched(component)) >= 0)
+                else if (instant.IsInstanceOfType(component) && Array.BinarySearch(singleHits, watched(component)) >= 0)
                 {
                     var entries = targets(component);
                     for (var j = 0; j < entries.Count; j++)

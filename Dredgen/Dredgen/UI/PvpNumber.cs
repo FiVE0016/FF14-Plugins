@@ -8,6 +8,10 @@ namespace LocalToolkit;
 // The caller keeps the live draft and saves only when one of the controls commits.
 internal static class PvpNumber
 {
+    // ImGui 1.88 also uses the integer format to parse Ctrl-click edits.
+    // A leading literal retains the positive sign without the unsupported %+d.
+    internal static string SignedMeters(int value) => value >= 0 ? "+%d 米" : "%d 米";
+
     internal static bool Int(string label, ref int value, int min, int max, string format, float width,
         out bool active, ImGuiSliderFlags flags = ImGuiSliderFlags.AlwaysClamp)
     {

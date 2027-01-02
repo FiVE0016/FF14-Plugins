@@ -22,7 +22,7 @@ internal sealed partial class QuickWorldVisit
     private void DrawCompany()
     {
         ImGui.TextWrapped("选择主城直达冒险者分队兵营或交军票的人事负责人。只进入所属军团的军营，其他军营停在门口。交军票只带到柜台，不会提交装备。");
-        ImGui.TextWrapped("优先由探路者带路。组队、不许付款或探路者不可用时，沿用原有路线。");
+        ImGui.TextWrapped("优先使用 SPARROW。寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。");
         if (navigation.VisitNotice(panel: true) is { } notice)
             ImGui.TextWrapped($"跨区步行和海都上下层换乘可用 SPARROW。同区也支持 Navex 和 vnavmesh。{notice}");
         var member = player.GrandCompany.RowId;
@@ -126,8 +126,7 @@ internal sealed partial class QuickWorldVisit
             if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || gui.GameUiHidden ||
                 crystals.ConfirmPending || prefs.ManualActions?.Holding == true)
             { End("请先结束读条、对话或当前操作。"); return; }
-            if (TryPathfinder(now, company.Zone, dest)) return;
-            if (TrySparrow(company.Zone, dest, 2.3f, label, company.Hub)) return;
+            if (TryWaypoint(now, company.Zone, dest, 2.3f, label, company.Hub)) return;
             if (local && snapshot.LocalTravel(Vector3.Distance(actor.Position, dest), navigation.VisitProvider != null)
                 is NavigationEngine.Sparrow or NavigationEngine.Navex or NavigationEngine.Vnav)
             {

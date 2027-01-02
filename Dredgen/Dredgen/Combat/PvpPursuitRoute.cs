@@ -2,9 +2,23 @@ using System.Numerics;
 
 namespace LocalToolkit;
 
-// Duty routes follow an approved path. A direct outdoor duel also checks actual travel.
+internal enum PvpPursuitProvider { None, Pathfinder, Sparrow }
+
+// Duty routes follow an approved path. Outdoor travel checks the distance
+// actually walked, including any movement before the target shifted.
 internal static class PvpPursuitRoute
 {
+    internal static PvpPursuitProvider Select(NavigationSnapshot state, bool inDuty, bool pathfinderFailed, bool sparrowCooling)
+    {
+        if (state.Yield) return PvpPursuitProvider.None;
+        if (!sparrowCooling && state.CanSubmit(NavigationEngine.Sparrow)) return PvpPursuitProvider.Sparrow;
+        return !inDuty && !pathfinderFailed && state.Pathfinder is { State: NavigationState.Idle, CanRoute: true }
+            ? PvpPursuitProvider.Pathfinder : PvpPursuitProvider.None;
+    }
+
+    internal static bool RetargetDue(Vector3 goal, Vector3 destination, long now, long next) =>
+        now >= next && Vector3.DistanceSquared(goal, destination) > 1;
+
     internal static bool WithinReach(Vector3 start, Vector3 goal) =>
         Vector3.Distance(start, goal) is > .8f and <= 44f && MathF.Abs(start.Y - goal.Y) <= 4;
 

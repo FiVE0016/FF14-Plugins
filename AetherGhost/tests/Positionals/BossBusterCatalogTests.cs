@@ -3,8 +3,6 @@ using System.Runtime.Loader;
 
 internal static class BossBusterCatalogTests
 {
-    private delegate ReadOnlySpan<uint> Catalog();
-
     internal static void Run(Assembly reborn, Assembly toolkit, Action<bool, string> check)
     {
         var original = AssemblyLoadContext.GetLoadContext(reborn)!.Assemblies
@@ -15,8 +13,8 @@ internal static class BossBusterCatalogTests
         originalIds.UnionWith(Read(Path.Combine(dir, "BossMod.Ultimate.dll"), false));
         originalIds.IntersectWith(Read(reborn.Location, true));
         var source = toolkit.GetType("LocalToolkit.TankBusterHint+RebornSource", true)!;
-        var ids = source.GetProperty("SingleHits", BindingFlags.Static | BindingFlags.NonPublic)!
-            .GetMethod!.CreateDelegate<Catalog>()();
+        var ids = source.GetMethod("SingleHits", BindingFlags.Static | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<Assembly, uint[]>>()(reborn);
         check(originalIds.Count > 0 && ids.SequenceEqual(originalIds.Order().ToArray()),
             "Reborn single-hit list must match the audited actions on both installed builds: " +
             string.Join(", ", originalIds.Order()));

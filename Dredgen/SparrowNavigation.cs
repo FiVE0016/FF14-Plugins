@@ -92,6 +92,7 @@ internal sealed class SparrowNavigation(IDalamudPluginInterface api, bool pvp = 
 
     public bool Owns(Assembly provider, List<Vector3> route) => State(provider, route) == 1;
     internal bool Arrived(Assembly provider, List<Vector3> route) => State(provider, route) == 2;
+    internal bool Failed(Assembly provider, List<Vector3> route) => State(provider, route) == 3;
 
     public void Stop(Assembly provider, List<Vector3> route)
     {

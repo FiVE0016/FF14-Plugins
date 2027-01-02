@@ -1,5 +1,6 @@
 using System.Numerics;
 using LocalToolkit;
+using Provider = LocalToolkit.PvpPursuitProvider;
 
 internal static class PursuitNavigationTests
 {
@@ -7,30 +8,56 @@ internal static class PursuitNavigationTests
     {
         var ready = new NavigationStatus(NavigationState.Idle, CanRoute: true);
         var solo = new NavigationSnapshot(default, default, default, ready);
-        var all = new NavigationSnapshot(ready, ready, ready, ready);
-        const NavigationScene combat = NavigationScene.Combat;
+        var all = new NavigationSnapshot(ready, ready, ready, ready, ready);
         const NavigationEngine sp = NavigationEngine.Sparrow;
-        check(default(NavigationSnapshot).SelectFor(combat) == NavigationEngine.None &&
-            solo.SelectFor(combat) == sp && all.SelectFor(combat) == sp, "no navigation required, Sparrow first for pursuit");
-        check(all.SelectFor(combat, excludeSparrow: true) == NavigationEngine.Navex &&
-            all.SelectFor(combat, excludeSparrow: true, excludeNavex: true) == NavigationEngine.Vnav &&
-            all.SelectFor(combat, excludeSparrow: true, excludeNavex: true, excludeVnav: true) == NavigationEngine.Realm &&
-            solo.SelectFor(combat, excludeSparrow: true) == NavigationEngine.None, "declined calculation cools down before fallback");
+        static Provider Pick(NavigationSnapshot s, bool duty = false, bool pathfinderFailed = false, bool cooling = false) =>
+            PvpPursuitRoute.Select(s, duty, pathfinderFailed, cooling);
+        var noSparrow = all with { Sparrow = default };
+        check(Pick(solo) == Provider.Sparrow && Pick(all) == Provider.Sparrow &&
+            Pick(all, duty: true) == Provider.Sparrow && Pick(all, pathfinderFailed: true) == Provider.Sparrow,
+            "Sparrow has priority in outdoor and duty pursuit");
+        check(Pick(noSparrow) == Provider.Pathfinder &&
+            Pick(all with { Sparrow = new(NavigationState.Idle) }) == Provider.Pathfinder &&
+            Pick(all, cooling: true) == Provider.Pathfinder,
+            "outdoor pursuit falls back when Sparrow is absent, unavailable or recovering from failure");
+        check(Pick(noSparrow, duty: true) == Provider.None && Pick(all, duty: true, cooling: true) == Provider.None &&
+            Pick(all with { Sparrow = new(NavigationState.Idle) }, duty: true) == Provider.None,
+            "duty pursuit never uses destination-only fallback");
+        check(Pick(default) == Provider.None && Pick(new(ready, ready, ready)) == Provider.None &&
+            Pick(noSparrow, pathfinderFailed: true) == Provider.None &&
+            Pick(all, pathfinderFailed: true, cooling: true) == Provider.None &&
+            Pick(all with { Pathfinder = new(NavigationState.Idle) }, cooling: true) == Provider.None,
+            "no fallback to an unready or failed provider");
         foreach (var state in new[] { NavigationState.Moving, NavigationState.Calculating, NavigationState.Paused,
                      NavigationState.Unknown })
         {
             var busy = new NavigationStatus(state);
-            check((all with { Sparrow = busy }).SelectFor(combat) == NavigationEngine.None &&
-                (all with { Realm = busy }).SelectFor(combat) == NavigationEngine.None &&
+            check(Pick(all with { Pathfinder = busy }) == Provider.None &&
+                Pick(all with { Pathfinder = busy }, pathfinderFailed: true) == Provider.None &&
+                Pick(all with { Sparrow = busy }) == Provider.None &&
+                Pick(all with { Sparrow = busy }, cooling: true) == Provider.None &&
+                Pick(all with { Realm = busy }) == Provider.None &&
+                Pick(all with { Navex = busy }) == Provider.None &&
+                Pick(all with { Vnav = busy }) == Provider.None &&
                 !(all with { Vnav = busy }).CanContinue(sp, true, false) &&
                 !(all with { Navex = busy }).CanContinue(sp, true, false), "respect every provider while " + state);
         }
         var own = solo with { Sparrow = new(NavigationState.Moving, CanRoute: true, Own: true) };
+        check(Pick(own with { Pathfinder = ready }, cooling: true) == Provider.None,
+            "even a previously submitted Sparrow ticket must release before switching engines");
         check(solo.CanContinue(sp, true, false) && own.CanContinue(sp, false, true) &&
             !own.CanContinue(sp, false, false) && !(own with { Realm = new(NavigationState.Moving) }).CanContinue(sp, false, true),
             "only a matching active route may continue, and only while other engines are free");
 
         var goal = new Vector3(10, 0, 0);
+        check(!PvpPursuitRoute.RetargetDue(goal, new(11, 0, 0), 200, 200) &&
+            !PvpPursuitRoute.RetargetDue(goal, new(12, 0, 0), 199, 200) &&
+            PvpPursuitRoute.RetargetDue(goal, new(12, 0, 0), 200, 200) &&
+            !PvpPursuitRoute.RetargetDue(new(12, 0, 0), new(12, 0, 0), 400, 400),
+            "retarget only a changed destination after the update interval");
+        check(PvpPursuitRoute.WithinBudget(default, goal, new(7, 0, 0), 7) &&
+            !PvpPursuitRoute.WithinBudget(default, goal, new(7, 0, 0), 14),
+            "retargeting carries forward actual travel instead of restarting the budget");
         check(PvpPursuitRoute.WithinReach(default, new(44, 0, 0)) &&
             !PvpPursuitRoute.WithinReach(default, new(44.01f, 0, 0)) &&
             !PvpPursuitRoute.WithinReach(default, new(.8f, 0, 0)) &&

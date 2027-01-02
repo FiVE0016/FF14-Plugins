@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using LocalToolkit.WinMan.Core;
 
 namespace LocalToolkit.WinMan;
@@ -7,6 +8,132 @@ namespace LocalToolkit.WinMan;
 internal sealed unsafe partial class DockManager
 {
     private readonly Dictionary<ScreenRect, int> cornerSlots = [];
+    internal Dalamud.Plugin.Services.IGameGui? GameGui { get; init; }
+
+    private long nextBagProbe;
+    private string? lastBagLayout;
+    private int reviewed;
+    private bool bagProbeFailed;
+    private long lastBagClick;
+    private string? previousBagClick;
+    private static readonly Func<bool>? bagGate = FindBagGate();
+    private static Func<bool>? FindBagGate()
+    {
+        try
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            return typeof(Dalamud.Interface.Windowing.WindowSystem).GetProperty("ShouldInhibitAtkCollisions", flags)
+                ?.GetGetMethod(true)?.CreateDelegate<Func<bool>>();
+        }
+        catch (Exception) { return null; }
+    }
+
+    // A game click need not reach ImGui. Observe the native target independently
+    // of the corner triangle, without consuming input or logging window titles.
+    private void ObserveInventory()
+    {
+        if (GameGui is not { } gui || bagProbeFailed) return;
+        try
+        {
+            var native = InventoryCloseButton.NativeEdges();
+            var left = ImGui.IsMouseClicked(ImGuiMouseButton.Left);
+            var up = ImGui.IsMouseReleased(ImGuiMouseButton.Left);
+            var edge = native.Down || native.Up || left || up;
+            var now = Environment.TickCount64;
+            if (!edge && now < nextBagProbe) return;
+            nextBagProbe = now + 500;
+            if (gui.GameUiHidden) return;
+            foreach (var name in InventoryCloseButton.Panels)
+            {
+                var addon = gui.GetAddonByName(name);
+                if (addon.IsNull || !addon.IsReady || !addon.IsVisible) continue;
+                var unit = (AtkUnitBase*)addon.Address;
+                var root = unit->RootNode;
+                if (root == null || unit->Alpha != 255) continue;
+                if (lastBagLayout != name) { lastBagLayout = name; reviewed = 0; }
+                if (!edge && reviewed == 7) return;
+                var gate = bagGate?.Invoke();
+                var frame = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance();
+                var focused = frame != null && frame->CursorInputs.IsGameWindowFocused;
+                var sample = 1 | (gate == false ? 2 : 0) | (focused && gate == false ? 4 : 0);
+                if (!edge && (reviewed & sample) == sample) return;
+                var hit = InventoryCloseButton.Collision(unit, out var enabled);
+                if ((reviewed & sample) != sample)
+                {
+                    reviewed |= sample;
+                    var size = hit == null ? "未定位" :
+                        $"{hit->Width * hit->Transform.M11:F1}×{hit->Height * hit->Transform.M22:F1}";
+                    var report = $"{name}，可用 {enabled}，{size}，阻塞 {unit->NumBlockingAddons}，焦点 {focused}，" +
+                        $"卫月拦截 {gate}，帧末覆盖 {CoveringWindows(hit)}，{InventoryCloseButton.Describe(unit, hit)}";
+                    log.Information("[窗口组合] 背包关闭键 · {Report}", report);
+                }
+                if (!edge) return;
+                var local = native.Down || native.Up ? native.Local : ImGui.GetMousePos() - ImGui.GetMainViewport().Pos;
+                var scale = root->Transform.M11;
+                var dx = root->ScreenX + root->Width * scale - local.X;
+                var dy = local.Y - root->ScreenY;
+                if (!InventoryCloseButton.Contains(hit, local, 10) &&
+                    !(dx >= 0 && dx <= 52 * scale && dy >= 0 && dy <= 45 * scale)) continue;
+                var stage = AtkStage.Instance();
+                var cursor = stage == null ? null : stage->AtkCollisionManager;
+                var owner = cursor == null || cursor->IntersectingAddon == null ? "无" :
+                    cursor->IntersectingAddon != unit ? cursor->IntersectingAddon->NameString :
+                    hit != null && (nint)cursor->IntersectingCollisionNode == (nint)hit ? "原生关闭键" : "背包其他节点";
+                var window = ImGui.GetCurrentContext().HoveredWindow;
+                var hover = window.Handle == null ? "无" : OverlayKind(window);
+                var detail = $"{name} · 游戏按/松 {native.Down}/{native.Up} · ImGui 按/松 {left}/{up} · " +
+                    $"有效区内 {InventoryCloseButton.Contains(hit,local)} · 可用 {enabled} · 命中 {owner} · " +
+                    $"悬停 {hover} · 占用 {ImGui.GetIO().WantCaptureMouse} · 卫月拦截 {gate} · " +
+                    $"组合拦截 {MouseFrame == ImGui.GetFrameCount()} · 阻塞窗口 {unit->NumBlockingAddons}";
+                if (detail != previousBagClick || now - lastBagClick >= 500)
+                {
+                    previousBagClick = detail;
+                    lastBagClick = now;
+                    log.Information("[窗口组合] 背包点击 · {Detail}", detail);
+                }
+                return;
+            }
+            lastBagLayout = null;
+        }
+        catch (Exception ex)
+        {
+            bagProbeFailed = true;
+            log.Warning("[窗口组合] 背包点击观察不可用，{Type}。", ex.GetType().Name);
+        }
+    }
+
+    // The non-selected tabs are hidden at EndFramePre. Their old rectangles
+    // must not be counted as interactive windows while plugins are drawing.
+    private string CoveringWindows(AtkResNode* hit)
+    {
+        if (hit == null) return "未知";
+        var view = ImGui.GetMainViewport();
+        var center = view.Pos + new Vector2(hit->ScreenX + hit->Width * hit->Transform.M11 / 2,
+            hit->ScreenY + hit->Height * hit->Transform.M22 / 2);
+        var windows = ImGui.GetCurrentContext().Windows;
+        var covers = new HashSet<string>();
+        for (int i = 0; i < windows.Size; ++i)
+        {
+            var w = windows[i];
+            if (w.Handle == null || w.Hidden || !w.Active || w.IsFallbackWindow || w.ViewportId != view.ID ||
+                (w.Flags & ImGuiWindowFlags.NoMouseInputs) != 0) continue;
+            var r = w.OuterRectClipped;
+            if (center.X < r.Min.X || center.Y < r.Min.Y || center.X >= r.Max.X || center.Y >= r.Max.Y) continue;
+            var root = w.RootWindow.Handle != null ? w.RootWindow : w;
+            covers.Add(config.Groups.Any(g => g.NativeName == Name(root)) ? "组合标签栏" : OverlayKind(root));
+        }
+        return covers.Count == 0 ? "无" : string.Join("、", covers);
+    }
+
+    private static string OverlayKind(ImGuiWindowPtr window)
+    {
+        var name = Name(window);
+        if (name.Contains("LocalToolkit.WinMan.Expand.")) return "角落三角";
+        foreach (var tag in new[] { "LocalToolkit", "Wayfinder", "Dredgen", "Sparrow" })
+            if (name.Contains(tag, StringComparison.OrdinalIgnoreCase)) return tag;
+        return "其他插件窗口";
+    }
 
     private static float CornerButtonSize() => Math.Clamp(MathF.Ceiling(ImGui.GetFrameHeight() + 4), 28, 40);
 
@@ -89,8 +216,10 @@ internal sealed unsafe partial class DockManager
             ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoDocking |
             ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNavFocus;
         var mouse = ImGui.GetMousePos();
-        if (mouse.X >= pos.X && mouse.X < pos.X + size && mouse.Y >= pos.Y && mouse.Y < pos.Y + size &&
-            !shape.Contains(mouse))
+        bool inTriangle = shape.Contains(mouse);
+        var nativeClose = inTriangle && GameGui is { } game ? InventoryCloseButton.HitTest(game, mouse) : null;
+        if (nativeClose != null || mouse.X >= pos.X && mouse.X < pos.X + size &&
+            mouse.Y >= pos.Y && mouse.Y < pos.Y + size && !inTriangle)
             flags |= ImGuiWindowFlags.NoMouseInputs;
         flags |= WindowMouse.Flags(MouseClickThrough?.Invoke() == true);
         var visible = ImGui.Begin($"###LocalToolkit.WinMan.Expand.{group.Id}", flags);
@@ -103,9 +232,13 @@ internal sealed unsafe partial class DockManager
             ImGuiP.BringWindowToDisplayFront(window);
             shape = CornerTriangle.Create(ImGui.GetWindowPos(), size, corner);
             ClipCornerViewport(window, corner, size);
-            var clicked = ImGui.InvisibleButton("##Expand", new Vector2(size)) &&
-                shape.Contains(mouse) && shape.Contains(ImGui.GetIO().MouseClickedPos[0]);
-            var hovered = shape.Contains(mouse) && ImGui.IsItemHovered();
+            bool interactive = (flags & ImGuiWindowFlags.NoMouseInputs) == 0 && shape.Contains(mouse);
+            var clicked = ImGui.InvisibleButton("##Expand", new Vector2(size)) && interactive &&
+                shape.Contains(ImGui.GetIO().MouseClickedPos[0]);
+            var hovered = interactive && ImGui.IsItemHovered();
+            if (inTriangle && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                log.Information("[窗口组合] 角落点击，背包关闭键 {Panel}，三角接收 {Captured}。",
+                    nativeClose ?? "无", hovered);
             var pressed = hovered && ImGui.IsItemActive();
             var show = !config.CornerButtonHoverOnly || hovered;
             var color = CornerViewportColor(window, show ? CornerButtonTint(config, hovered, pressed) : 0u);
@@ -125,7 +258,7 @@ internal sealed unsafe partial class DockManager
         }
         finally
         {
-            if (shape.Contains(mouse)) RecordGroupMouse();
+            if (visible && nativeClose == null && shape.Contains(mouse)) RecordGroupMouse();
             ImGui.End();
             ImGui.PopStyleVar(4);
         }

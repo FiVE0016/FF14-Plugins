@@ -5,7 +5,7 @@ using Dalamud.Plugin.Services;
 
 namespace LocalToolkit;
 
-// BMR 7.5.8.39 keeps transient values in an owner stack separate from Stored/LastJson.
+// BMR 7.5.8.39 and .40 keep transient values in an owner stack separate from Stored/LastJson.
 // Never use Config.Set or replay a cached value: the user or another owner may have changed it.
 internal sealed class BossManualSettings(IDalamudPluginInterface pi, IPluginLog log, ToolboxPreferences prefs) : IDisposable
 {
@@ -29,6 +29,15 @@ internal sealed class BossManualSettings(IDalamudPluginInterface pi, IPluginLog 
         internal void Reselect()
         {
             Paused = false;
+            observed = 0;
+        }
+
+        internal void ForgetProvider()
+        {
+            // A replacement provider owns a new override stack. Never send a
+            // cleanup request for a previous instance to the replacement.
+            Actual = null;
+            Owned = false;
             observed = 0;
         }
 
@@ -99,26 +108,42 @@ internal sealed class BossManualSettings(IDalamudPluginInterface pi, IPluginLog 
     private WeakReference<Assembly>? provider;
     private bool wasActive, disposed;
     private long next, visibleUntil, nextError;
-    private string? issue, saveError;
+    private string? issue, saveError, configPrefix;
 
-    private bool Verified()
+    private static string? ConfigPrefix(Assembly assembly)
+    {
+        if (!BossProvider.IsReborn39Or40(assembly)) return null;
+        var tweaks = assembly.GetType("BossMod.ActionTweaksConfig");
+        const BindingFlags instance = BindingFlags.Public | BindingFlags.Instance;
+        if (tweaks?.GetField("UseManualQueue2", instance)?.FieldType != typeof(bool) ||
+            tweaks.GetField("PreferMouseover", instance)?.FieldType != typeof(bool) ||
+            tweaks.GetField("SmartTargeting", instance)?.FieldType != typeof(bool)) return null;
+        // .39 registered under the original name. .40 has its own namespace,
+        // even when the original BossMod is absent. Never probe by writing.
+        if (assembly.GetName().Version!.Revision == 39) return "BossMod.Config.";
+        return assembly.GetType("BossMod.IPCProvider")?.GetField("Prefix") is { IsLiteral: true } prefix &&
+            prefix.GetRawConstantValue() is "BossModReborn." ? "BossModReborn.Config." : null;
+    }
+
+    private string? VerifiedPrefix()
     {
         var loaded = 0;
         foreach (var plugin in pi.InstalledPlugins)
         {
             if (!plugin.IsLoaded) continue;
-            if (plugin.InternalName == BossProvider.Original) return false;
+            if (plugin.InternalName == BossProvider.Original) return null;
             if (plugin.InternalName == BossProvider.Reborn) ++loaded;
         }
-        if (loaded != 1) return false;
+        if (loaded != 1) return null;
         if (provider != null && provider.TryGetTarget(out var previous) && BossProvider.IsLoaded(pi, previous))
-            return true;
+            return configPrefix;
         var current = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a =>
-            !a.IsDynamic && a.GetName() is { Name: BossProvider.Reborn, Version.Revision: 39 } && BossModRotationBuild.IsReborn(a) &&
-            BossProvider.IsLoaded(pi, a));
-        if (current == null) return false;
+            BossProvider.IsReborn39Or40(a) && BossProvider.IsLoaded(pi, a));
+        if (current == null || ConfigPrefix(current) is not { } prefix) return null;
+        if (provider != null)
+            foreach (var item in settings) item.ForgetProvider();
         provider = new(current);
-        return true;
+        return configPrefix = prefix;
     }
 
     private static int Mode(Configuration c, int index) => index switch
@@ -138,11 +163,11 @@ internal sealed class BossManualSettings(IDalamudPluginInterface pi, IPluginLog 
             c.ManualBmrQueue == 0 && c.ManualBmrMouseover == 0 && c.ManualBmrSmartTarget == 0)) return;
         try
         {
-            issue = "等待已核对的 BMR 7.5.8.39 独立加载。";
-            if (!Verified()) return;
-            var get = pi.GetIpcSubscriber<string, string?>("BossMod.Config.Get");
-            var set = pi.GetIpcSubscriber<string, string, string, bool>("BossMod.Config.SetTemporary");
-            var clear = pi.GetIpcSubscriber<string, int>("BossMod.Config.ClearTemporary");
+            issue = "等待已核对的 BMR 7.5.8.39 或 7.5.8.40 独立加载。";
+            if (VerifiedPrefix() is not { } prefix) return;
+            var get = pi.GetIpcSubscriber<string, string?>(prefix + "Get");
+            var set = pi.GetIpcSubscriber<string, string, string, bool>(prefix + "SetTemporary");
+            var clear = pi.GetIpcSubscriber<string, int>(prefix + "ClearTemporary");
             if (!clear.HasFunction) { issue = "临时设置接口不可用，暂停协调。"; return; }
             if (!get.HasFunction || !set.HasFunction)
             {
@@ -236,8 +261,8 @@ internal sealed class BossManualSettings(IDalamudPluginInterface pi, IPluginLog 
         if (!settings.Any(x => x.Owned)) return;
         try
         {
-            if (!Verified()) return;
-            var clear = pi.GetIpcSubscriber<string, int>("BossMod.Config.ClearTemporary");
+            if (VerifiedPrefix() is not { } prefix) return;
+            var clear = pi.GetIpcSubscriber<string, int>(prefix + "ClearTemporary");
             if (clear.HasFunction)
                 foreach (var item in settings)
                     try { item.Release(owner => clear.InvokeFunc(owner)); }

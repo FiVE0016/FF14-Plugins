@@ -8,6 +8,15 @@ void Check(bool ok, string label)
     checks++;
 }
 
+if (args is ["--pursuit"])
+{
+    PursuitNavigationTests.Run(Check);
+    MovementReplayTests.Run(Check);
+    AwarenessTests.Run(Check);
+    Console.WriteLine($"DREDGEN pursuit checks passed: {checks}");
+    return;
+}
+
 if (args is ["--feedback"])
 {
     AbilityTests.Run(Check);

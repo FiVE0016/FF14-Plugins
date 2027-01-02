@@ -24,10 +24,10 @@ internal readonly record struct PvpPluginHints(string? Wrath, string? Boss, stri
         // The stricter event and queue version lists do not apply to that feature.
         var boss = Hint(bosses, "Boss Mod 或 BossMod Reborn", _ => true);
         var reborn = Hint(bosses.Where(p => p.Name == "BossModReborn"),
-            "BossMod Reborn 7.5.8.39", p => p.Version is { Major: 7, Minor: 5, Build: 8, Revision: 39 });
+            "BossMod Reborn 7.5.8.39 或 7.5.8.40", p => p.Version is { Major: 7, Minor: 5, Build: 8, Revision: 39 or 40 });
         if (bosses.Length == 0 || reborn != null && reborn == boss)
-            reborn = "此项只适配 BossMod Reborn 7.5.8.39。";
-        var report = Hint(bosses, "Boss Mod 7.5.8.25、.26、.29 或 BossMod Reborn 7.5.8.37、.39",
+            reborn = "此项只适配 BossMod Reborn 7.5.8.39 或 7.5.8.40。";
+        var report = Hint(bosses, "Boss Mod 7.5.8.25、.26、.29 或 BossMod Reborn 7.5.8.37、.39、.40",
             p => supportsReport(new AssemblyName { Name = p.Name, Version = p.Version }));
         return new(wrath, boss, reborn, report);
     }

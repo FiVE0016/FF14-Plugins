@@ -32,7 +32,7 @@ internal sealed class PvpMountQueue
         FieldInfo Selected, FieldInfo Action, FieldInfo Raw, PropertyInfo EntryAction,
         FieldInfo Enabled, FieldInfo Dismount);
 
-    // Reborn 7.5.8.39 packs ActionType.Spell (1) in the upper byte.
+    // Reborn 7.5.8.39 and .40 pack ActionType.Spell (1) in the upper byte.
     // Items and general actions can share the same low 24 bits.
     private static uint SagePveSpell(uint raw) => raw >> 24 == 1 &&
         PvpSagePolicy.PveUtility(raw & 0xFFFFFF) ? raw & 0xFFFFFF : 0;
@@ -48,27 +48,26 @@ internal sealed class PvpMountQueue
 
     private static Access? Bind(Assembly a)
     {
-        if (a.GetName() is not { Name: BossProvider.Reborn, Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 } })
-            return null;
+        if (!BossProvider.IsReborn39Or40(a)) return null;
         const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
         var manager = a.GetType("BossMod.ActionManagerEx");
         if (manager?.GetField("Instance", BindingFlags.NonPublic | BindingFlags.Static) is not { } instance ||
-            instance.FieldType != manager || manager.GetField("Config") is not { IsStatic: true } cfg ||
+            instance.FieldType != manager || manager.GetField("Config") is not { IsStatic: true, IsInitOnly: true } cfg ||
             cfg.FieldType != a.GetType("BossMod.ActionTweaksConfig") ||
-            cfg.FieldType.GetField("UseManualQueue2") is not { FieldType: var mt } enabled || mt != typeof(bool) ||
-            cfg.FieldType.GetField("AutoDismount") is not { FieldType: var dt } dismount || dt != typeof(bool) ||
-            manager.GetField("_manualQueue", hidden) is not { } manual ||
+            cfg.FieldType.GetField("UseManualQueue2") is not { IsStatic: false, FieldType: var mt } enabled || mt != typeof(bool) ||
+            cfg.FieldType.GetField("AutoDismount") is not { IsStatic: false, FieldType: var dt } dismount || dt != typeof(bool) ||
+            manager.GetField("_manualQueue", hidden) is not { IsInitOnly: true } manual ||
             manual.FieldType != a.GetType("BossMod.ManualActionQueueTweak") ||
-            manual.FieldType.GetField("_queue", hidden) is not { } entries ||
-            !typeof(ICollection).IsAssignableFrom(entries.FieldType) ||
-            manager.GetField("AutoQueue") is not { } selected ||
+            manual.FieldType.GetField("_queue", hidden) is not { IsInitOnly: true } entries ||
+            !entries.FieldType.IsGenericType || entries.FieldType.GetGenericTypeDefinition() != typeof(List<>) ||
+            manager.GetField("AutoQueue") is not { IsStatic: false } selected ||
             selected.FieldType != a.GetType("BossMod.ActionQueue+Entry") ||
-            selected.FieldType.GetField("Action") is not { } action ||
+            selected.FieldType.GetField("Action") is not { IsStatic: false, IsInitOnly: true } action ||
             action.FieldType != a.GetType("BossMod.ActionID") ||
-            action.FieldType.GetField("Raw") is not { FieldType: var it } raw || it != typeof(uint) ||
+            action.FieldType.GetField("Raw") is not { IsStatic: false, IsInitOnly: true, FieldType: var it } raw || it != typeof(uint) ||
             entries.FieldType.GenericTypeArguments is not [var entry] ||
             entry != a.GetType("BossMod.ManualActionQueueTweak+Entry") ||
-            entry.GetProperty("Action") is not { CanRead: true } entryAction ||
+            entry.GetProperty("Action") is not { GetMethod.IsStatic: false } entryAction ||
             entryAction.PropertyType != action.FieldType) return null;
         return new(instance, cfg, manual, entries, selected, action, raw, entryAction, enabled, dismount);
     }

@@ -108,7 +108,7 @@ internal sealed class PvpMapDirector(IDalamudPluginInterface pi, IPluginLog log,
     {
         var type = source.GetType();
         var a = type.Assembly;
-        if (a.GetName() is not { Name: BossProvider.Reborn, Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 } } ||
+        if (!BossProvider.IsReborn39Or40(a) ||
             !type.IsGenericType || type.GetGenericTypeDefinition() != a.GetType("BossMod.Event`1") ||
             type.GetGenericArguments() is not [var op] || op != a.GetType("BossMod.WorldState+OpDirectorUpdate")) return null;
         var fields = new[] { "DirectorID", "UpdateID", "Param1", "Param2", "Param3", "Param4" }
@@ -162,7 +162,7 @@ internal sealed class PvpMapDirector(IDalamudPluginInterface pi, IPluginLog log,
             const BindingFlags priv = BindingFlags.Instance | BindingFlags.NonPublic;
             foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (a.IsDynamic || a.GetName().Name != BossProvider.Reborn || !BossProvider.IsLoaded(pi, a) ||
+                if (!BossProvider.IsReborn39Or40(a) || !BossProvider.IsLoaded(pi, a) ||
                     a.GetType("BossMod.Service")?.GetField("WindowSystem")?.GetValue(null) is not IWindowSystem windows) continue;
                 var radar = windows.Windows.FirstOrDefault(w => w.GetType() == a.GetType("BossMod.BossModuleMainWindow"));
                 var manager = radar?.GetType().GetField("_mgr", priv)?.GetValue(radar);

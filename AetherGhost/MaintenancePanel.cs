@@ -586,7 +586,8 @@ internal static partial class MaintenancePanel
 
     internal static Action CreateItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
         CabinetAutoStore? cabinetAutoStore, ToolboxPreferences preferences, AutoGearsetModule? autoGearset,
-        MarketPriceModule? marketPrices, AutoRepair? autoRepair)
+        MarketPriceModule? marketPrices, AutoRepair? autoRepair, CharacterGearsetModule? characterGearset,
+        VendorSale? vendorSale)
     {
         var sections = new ToolSections();
         sections.Add("国服比价", () =>
@@ -599,6 +600,27 @@ internal static partial class MaintenancePanel
                 static (c, v) => c.MarketSplitQuality = v, ref marketSplitError);
             ImGui.TextWrapped("按国服所有大区的在售单价排序。同价挂单保留，报价来自 Universalis，可能有延迟。");
             if (marketPrices == null) ImGui.TextWrapped("国服比价未加载，请查看卫月日志。");
+        });
+
+        string? changeError = null;
+        sections.Add("点击切职", () =>
+        {
+            DrawCombatOption(preferences, null, MaintenanceHelpTopics.CharacterGearset,
+                MaintenanceHelpTopics.CharacterGearset.Title, static c => c.ClickClassGearset,
+                static (c, v) => c.ClickClassGearset = v, ref changeError);
+            ImGui.TextWrapped("在角色面板的职业等级页左键点击职业行。优先使用已保存的完整套装中装等最高的一套，同装等取编号较小的。");
+            if (characterGearset == null) ImGui.TextWrapped("点击切职未加载，请查看卫月日志。");
+            else if (preferences.Current.ClickClassGearset) ImGui.TextWrapped(characterGearset.Status);
+        });
+
+        string? saleError = null;
+        SaleEditor? saleEditor = null;
+        sections.Add("自动出售", () =>
+        {
+            if (vendorSale == null) { ImGui.TextWrapped("自动出售未加载，请查看卫月日志。"); return; }
+            try { DrawVendorSale(preferences, vendorSale, ref saleEditor, ref saleError); }
+            catch (Exception e) { saleError = $"未能更新出售设置。{DiagnosticPrivacy.Error(e)}"; }
+            if (saleError != null) ImGui.TextWrapped(saleError);
         });
 
         sections.Add("套装更新", () =>
@@ -614,7 +636,7 @@ internal static partial class MaintenancePanel
                 catch (Exception error) { gearsetSaveError = $"设置保存失败。{DiagnosticPrivacy.Error(error)}"; }
             }
             ToolboxHelp.Inline(MaintenanceHelpTopics.BestGearset);
-            ImGui.TextWrapped("只从身上和兵装库选装备。即使没有升级，投影、染色或魔晶石等变化也会更新到当前套装。");
+            ImGui.TextWrapped("只从身上和兵装库选装备。每套换齐后按需保存，包括投影、染色和魔晶石。可以随时切职，没换齐就切走的套装会跳过。");
             if (gearsetSaveError != null) ImGui.TextWrapped(gearsetSaveError);
             if (autoGearset == null) ImGui.TextWrapped("套装更新未加载，请查看卫月日志。");
             else if (enabled) ImGui.TextWrapped(autoGearset.Status);

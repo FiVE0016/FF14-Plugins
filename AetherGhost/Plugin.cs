@@ -28,6 +28,7 @@ public sealed partial class Plugin : IDisposable
     private readonly CombatApproach? combatApproach;
     private readonly NavigationManager? navigation;
     private readonly MeleePositionalModule? positionals;
+    private readonly DutyFinderModule? dutyFinder;
     private readonly JobGaugeLayerModule? jobGauges;
     private readonly MinimapLayerModule? minimapLayer;
     private readonly HotbarPalette? palette;
@@ -42,6 +43,8 @@ public sealed partial class Plugin : IDisposable
     private readonly AutoPotionModule? autoPotion;
     private readonly AutoGearsetModule? autoGearset;
     private readonly AutoRepair? autoRepair;
+    private readonly CharacterGearsetModule? characterGearset;
+    private readonly VendorSale? vendorSale;
     private readonly IdleKeepAlive? idleKeepAlive;
     private readonly SessionShortcuts? session;
     private readonly DeveloperModeNotice? developerModeNotice;
@@ -234,6 +237,12 @@ public sealed partial class Plugin : IDisposable
             }
             catch (Exception error) { log.Warning("智能位移避险未加载。{Error}", DiagnosticPrivacy.Error(error)); }
         }
+        try
+        {
+            dutyFinder = new(pi, preferences, framework, clientState, playerState, gameGui, lifecycle,
+                condition, log, gameConfig, data, textures);
+        }
+        catch (Exception ex) { log.Warning("任务界面优化未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
         try { jobGauges = new(preferences, framework, clientState, gameGui, lifecycle, log); }
         catch (Exception ex) { log.Warning("职业量谱置底未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
         try { minimapLayer = new(preferences, framework, clientState, gameGui, lifecycle, log); }
@@ -361,11 +370,33 @@ public sealed partial class Plugin : IDisposable
 
         try
         {
-            autoGearset = new AutoGearsetModule(preferences, framework, clientState, condition, objects, log, interop, data, gameGui);
+            // Dispatch manual releases before the gear worker gets this frame.
+            characterGearset = new CharacterGearsetModule(pi.UiBuilder, preferences, framework, clientState,
+                condition, objects, log, data, gameGui);
+        }
+        catch (Exception ex)
+        {
+            log.Warning("[点击切职] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex));
+        }
+
+        try
+        {
+            autoGearset = new AutoGearsetModule(preferences, framework, clientState, condition, objects, log,
+                interop, data, gameGui, () => characterGearset?.Pressing == true);
         }
         catch (Exception ex)
         {
             log.Warning("[套装更新] 初始化失败。{Error}", DiagnosticPrivacy.Error(ex));
+        }
+
+        try
+        {
+            vendorSale = new VendorSale(preferences, framework, gameGui, clientState, condition, playerState,
+                log, data, objects, marketPrices);
+        }
+        catch (Exception ex)
+        {
+            log.Warning("[自动出售] 加载失败。{Reason}", DiagnosticPrivacy.Error(ex));
         }
 
         try
@@ -403,22 +434,24 @@ public sealed partial class Plugin : IDisposable
                     idleKeepAlive, session, developerModeNotice),
                 MaintenancePanel.CreateCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
                     playerUtility, positionals, jobGauges, cliffGuard, quickPanel, areaPosition, bossSwitch, navigation, combatApproach, roleHotbar, minimapLayer, pi),
-                MaintenancePanel.CreateItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset, marketPrices, autoRepair),
+                MaintenancePanel.CreateItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset,
+                    marketPrices, autoRepair, characterGearset, vendorSale),
                 () =>
                 {
                     if (translations != null) translations.Draw();
                     else Dalamud.Bindings.ImGui.ImGui.TextWrapped("插件汉化未加载，请查看卫月日志。");
                 },
                 preferences: preferences, dredgen: bridge, textures: textures, navigation: navigation,
-                overviewStatus: new OverviewStatus(pi, clientState, objects, condition, data),
+                overviewStatus: new OverviewStatus(clientState, objects, condition, data),
                 overviewActions: new OverviewActions(bridge, targetPriority, autoPotion, cliffGuard, playerUtility),
-                gamepad: gamepad)
+                gamepad: gamepad, gameGui: gameGui)
             {
                 TutorialGuide = starterGuide,
                 StopPending = () =>
                 {
                     autoGearset?.CancelPending();
                     autoRepair?.CancelPending();
+                    vendorSale?.CancelPending();
                     if (combatApproach?.Busy == true) combatApproach.CancelByUser();
                 }
             };
@@ -537,14 +570,17 @@ public sealed partial class Plugin : IDisposable
         navigation?.Flag?.Dispose();
         navigation?.WorldVisit?.Dispose();
         manualActions?.Dispose();
+        dutyFinder?.Dispose();
         quickPanel?.Dispose();
         minimapLayer?.Dispose();
         roleHotbar?.Dispose();
         jobGauges?.Dispose();
         playerUtility?.Dispose();
         idleKeepAlive?.Dispose();
-        marketPrices?.Dispose();
         autoRepair?.Dispose();
+        vendorSale?.Dispose();
+        marketPrices?.Dispose();
+        characterGearset?.Dispose();
         autoGearset?.Dispose();
         autoPotion?.Dispose();
         cabinetAutoStore?.Dispose();

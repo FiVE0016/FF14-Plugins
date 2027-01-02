@@ -96,7 +96,8 @@ internal static class EvadeNavigation
 
     private sealed class Bridge
     {
-        private readonly FieldInfo instance, config, master, controller, world, hints, behaviour,
+        private readonly RebornAiSettings config;
+        private readonly FieldInfo instance, master, controller, world, hints, behaviour,
             forbid, following, zones, directions, noDash, special, wantJump, spin, source, movement,
             forcedPoint, goals, party, client, flying, speed, identity, pos, knock, mount, cast,
             inCombat, dead, target, targetLeeway, decision, destination, leeway, timeToGoal, ready, map, mapCenter,
@@ -107,19 +108,18 @@ internal static class EvadeNavigation
         private DateTime lastFrame;
         private long lastFrameAt;
         private bool clockAdvancing;
-        private readonly PropertyInfo effectiveMode, currentTime, presetDestination;
+        private readonly PropertyInfo currentTime, movementDestination;
         private readonly object full, normal, automovement, disabled, explicitGoal;
         private readonly CheckShapes checks;
 
         internal Bridge(Assembly assembly)
         {
-            // This private layout is pinned to the inspected Chinese 7.5.8.39 build.
-            if (assembly.ManifestModule.ModuleVersionId != new Guid("8adb4d55-1731-4318-815f-ee8b52974067"))
+            if (!BossProvider.IsReborn39Or40(assembly))
                 throw new NotSupportedException();
             Type B(string s) => assembly.GetType("BossMod." + s, true)!;
             var ai = B("AI.AIManager");
             instance = Field(ai, "Instance");
-            config = Field(ai, "_config");
+            config = new RebornAiSettings(assembly);
             master = Field(ai, "MasterSlot");
             controller = Field(ai, "Controller");
             behaviour = Field(ai, "Beh");
@@ -132,11 +132,10 @@ internal static class EvadeNavigation
             raw = Field(autoAction.FieldType, "Raw");
             world = Field(ai, "WorldState");
             hints = Field(ai, "_hints");
-            var settings = config.FieldType;
+            var settings = config.ConfigType;
             forbid = Field(settings, "ForbidMovement");
             following = Field(settings, "FollowTarget");
-            effectiveMode = settings.GetProperty("EffectiveMovementMode")!;
-            full = Enum.Parse(effectiveMode.PropertyType, "Full");
+            full = Enum.Parse(config.ModeType, "Full");
 
             var ht = hints.FieldType;
             zones = Field(ht, "ForbiddenZones");
@@ -175,9 +174,11 @@ internal static class EvadeNavigation
 
             target = Field(controller.FieldType, "NaviTargetPos");
             targetLeeway = Field(controller.FieldType, "NaviLeewaySeconds");
-            presetMovement = Field(behaviour.FieldType, "_presetMovement");
-            presetDestination = presetMovement.FieldType.GetProperty("Destination")!;
-            var goalType = Nullable.GetUnderlyingType(presetDestination.PropertyType)!;
+            presetMovement = Field(behaviour.FieldType, config.UsesModules ? "_moduleMovement" : "_presetMovement");
+            if (config.UsesModules && presetMovement.FieldType != B("AI.ModuleMovement"))
+                throw new NotSupportedException("BMR ModuleMovement");
+            movementDestination = presetMovement.FieldType.GetProperty("Destination")!;
+            var goalType = Nullable.GetUnderlyingType(movementDestination.PropertyType)!;
             disabled = Enum.Parse(goalType, "None");
             explicitGoal = Enum.Parse(goalType, "Explicit");
             decision = Field(behaviour.FieldType, "_naviDecision");
@@ -203,13 +204,13 @@ internal static class EvadeNavigation
         {
             ai = instance.GetValue(null)!;
             beh = ai != null ? behaviour.GetValue(ai)! : null!;
-            if (beh == null) return "BMR 自动移动未启动";
-            if (config.GetValue(null) is not { } cfg) return "BMR 设置未就绪";
+            if (ai == null || beh == null) return "BMR 自动移动未启动";
+            if (config.Current(ai) is not { } cfg) return "BMR 设置未就绪";
             if (forbid.GetValue(cfg) is not false) return "BMR 移动已暂停";
             if (master.GetValue(ai) is not 0 || following.GetValue(cfg) is not false) return "BMR 未跟随自己";
-            if (!full.Equals(effectiveMode.GetValue(cfg))) return "BMR 未启用完整移动";
-            var requested = presetDestination.GetValue(presetMovement.GetValue(beh));
-            return disabled.Equals(requested) || explicitGoal.Equals(requested) ? "BMR 预设限制移动" : null;
+            if (!full.Equals(config.Mode(cfg))) return "BMR 未启用完整移动";
+            var requested = movementDestination.GetValue(presetMovement.GetValue(beh));
+            return disabled.Equals(requested) || explicitGoal.Equals(requested) ? "BMR 移动策略限制移动" : null;
         }
 
         private Vector2 Point(object value) => new((float)x.GetValue(value)!, (float)z.GetValue(value)!);

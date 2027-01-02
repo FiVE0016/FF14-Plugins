@@ -26,7 +26,7 @@ internal sealed class CombatFeatureAccess(IDalamudPluginInterface pi)
 
     private static bool Supported(string plugin, string option, string? version) => plugin switch
     {
-        Bmr => version == "7.5.8.39" && Node(option) != null,
+        Bmr => (version is "7.5.8.39" or "7.5.8.40") && Node(option) != null,
         Wrath => version == "1.0.4.29" && (option == Healing || Group(option) != null),
         _ => false,
     };
@@ -92,7 +92,7 @@ internal sealed class CombatFeatureAccess(IDalamudPluginInterface pi)
         var assembly = AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(a =>
             !a.IsDynamic && a.FullName?.StartsWith(plugin + ",", StringComparison.Ordinal) == true && a.GetName().Name == plugin && a.GetName().Version == p.Version &&
             pi.GetPlugin(a) is { IsLoaded: true } active && ReferenceEquals(p.Manifest, active.Manifest));
-        if (assembly == null) return null;
+        if (assembly == null || plugin == Bmr && !BossProvider.IsReborn39Or40(assembly)) return null;
         return plugin == Bmr ? Reborn(assembly, option) : Combo(assembly, option);
     }
 

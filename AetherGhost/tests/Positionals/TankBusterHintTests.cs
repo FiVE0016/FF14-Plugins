@@ -81,6 +81,9 @@ internal static class TankBusterHintTests
             check(Read() == 0, "Reborn caster must target this player");
             Set(spell, "TargetID", (ulong)id);
             check(Read() == now + 500, "Reborn active single-hit cast matches");
+            Cast(22643);
+            var legacy = boss.GetName().Version!.Revision is 37 or 39;
+            check(Read() == (legacy ? now + 500 : 0), "Formless Judgment cast is corroborated only on legacy BMR");
             Cast(4127);
             check(Read() == 0, "ignore skills whose original damage type is not Tankbuster");
             Cast(9362);
@@ -97,6 +100,9 @@ internal static class TankBusterHintTests
             entries.Add(Activator.CreateInstance(entries.GetType().GenericTypeArguments[0],
                 [5, time.AddMilliseconds(500), (ulong)id, caster, actor]));
             check(Read() == now + 500 && Read(id + 1) == 0, "Reborn delayed buster and player match");
+            Set(delayed, "WatchedAction", 22646u);
+            check(Read() == 0, "icon-based Formless Judgment cannot establish a single hit from the old cast ID");
+            Set(delayed, "WatchedAction", 13385u);
             predictions.Clear();
             Add(500, bit | 1); Add(500, type: "Raidwide"); Add(500, type: "Shared");
             check(Read() == 0, "Reborn ambiguous, raidwide or shared forecast cannot trigger");

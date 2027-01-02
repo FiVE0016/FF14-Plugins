@@ -28,7 +28,7 @@ internal static class MapDirectorTests
             "map director rejects unrelated event sources and payloads");
         using (var handle = subscribe(source, Record))
         {
-            var supported = boss.GetName() is { Name: "BossModReborn", Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 } };
+            var supported = boss.GetName() is { Name: "BossModReborn", Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 or 40 } };
             check((handle != null) == supported && Attached() == supported, "map director binds only verified BMR");
             if (!supported) return;
             Fire(0x8003A029, 0x1B, 0x250A9D00, 30000, 0x249249, 0);

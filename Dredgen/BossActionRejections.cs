@@ -19,7 +19,7 @@ internal sealed class BossActionRejections(IDalamudPluginInterface pi, Action<ui
         Dispose();
         foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (!Supports(a.GetName()) || !BossProvider.IsLoaded(pi, a) ||
+            if (!SupportsAssembly(a) || !BossProvider.IsLoaded(pi, a) ||
                 a.GetType("BossMod.Service")?.GetField("WindowSystem")?.GetValue(null) is not IWindowSystem windows)
                 continue;
             var radar = windows.Windows.FirstOrDefault(w => w.GetType() == a.GetType("BossMod.BossModuleMainWindow"));
@@ -43,9 +43,13 @@ internal sealed class BossActionRejections(IDalamudPluginInterface pi, Action<ui
 
     internal static bool Supports(AssemblyName name) => name.Version is { Major: 7, Minor: 5, Build: 8 } version &&
         (name.Name == BossProvider.Original && version.Revision is 25 or 26 or 29 ||
-         name.Name == BossProvider.Reborn && version.Revision is 37 or 39);
+         name.Name == BossProvider.Reborn && version.Revision is 37 or 39 or 40);
 
-    // Reborn 7.5.8.37 and .39 expose readonly fields, the original uses record properties.
+    internal static bool SupportsAssembly(Assembly assembly) =>
+        !assembly.IsDynamic && Supports(assembly.GetName()) &&
+        (assembly.GetName().Name != BossProvider.Reborn || BossProvider.IsRebornBuild(assembly));
+
+    // Reborn 7.5.8.37, .39 and .40 expose readonly fields, the original uses record properties.
     private static Func<object?, object?>? Reader(Type type, string name, Type? expected)
     {
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public;
@@ -62,7 +66,7 @@ internal sealed class BossActionRejections(IDalamudPluginInterface pi, Action<ui
         var type = source.GetType();
         var boss = type.Assembly;
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public;
-        if (!Supports(boss.GetName()) || !type.IsGenericType ||
+        if (!SupportsAssembly(boss) || !type.IsGenericType ||
             type.GetGenericTypeDefinition() != boss.GetType("BossMod.Event`1") ||
             type.GetGenericArguments() is not [var op] || op != boss.GetType("BossMod.ClientState+OpActionReject") ||
             boss.GetType("BossMod.ClientActionReject") is not { } reject || boss.GetType("BossMod.ActionID") is not { } actionId ||

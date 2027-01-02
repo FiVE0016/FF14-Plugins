@@ -16,7 +16,7 @@ namespace LocalToolkit;
 // Only the free network within one outdoor ward, including its subdivision.
 // The public shard event object and the arrival PopRange are distinct points.
 internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, IPlayerState player,
-    IClientState client, ICondition flags, IDataManager data)
+    IClientState client, ICondition flags, IDataManager data, System.Action<string>? trace = null)
 {
     internal readonly record struct Node(uint Zone, uint Id, uint BaseId, uint Level, uint Place,
         int Division, string Name, Vector3 Position, Vector3 Arrival);
@@ -28,7 +28,10 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
     private ulong owner, instance;
     private long since, next, stable;
     private uint listId;
-    private (int Current, int Target, int Count)? candidate;
+    private readonly ListCheck selection = new();
+    private string listReason = "";
+    private int snapshots;
+    private (int Count, int Current, int Target, string Reason)? lastSnapshot;
     internal bool Submitted => step == Step.Observe;
     internal string Status { get; private set; } = "";
 
@@ -39,7 +42,10 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
         source = target = default;
         owner = instance = 0;
         listId = 0;
-        candidate = null;
+        selection.Reset();
+        listReason = "";
+        snapshots = 0;
+        lastSnapshot = null;
         since = next = stable = 0;
         Status = "";
     }
@@ -154,7 +160,7 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
     private HousingMenuState Block(string message)
     {
 #if JOURNAL
-        JourneyJournal.Note("住宅小水晶核验失败", step.ToString(), true);
+        JourneyJournal.Note("住宅小水晶核验失败", step == Step.List ? $"List · {message}" : step.ToString(), true);
 #endif
         step = Step.Failed;
         Status = message;
@@ -222,32 +228,91 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
         return HousingMenuState.Waiting;
     }
 
-    // An AetheryteId in a housing menu is not necessarily a normal world
-    // crystal ID. Bind to the exact place and its housing row or landing.
-    private static bool Matches(in Entry value, in Node node) =>
-        node.Id != 0 && node.Place != 0 && node.Level != 0 && value.TerritoryTypeId == node.Zone &&
-        (value.PlaceNameId == node.Place || value.PlaceNameId2 == node.Place) &&
-        (value.LevelId == node.Level || value.LevelId == 0 && value.AetheryteId == node.Id);
+    // CN housing entries carry the complete HousingAethernet row key, not its
+    // low 16 bits (those collide with city aetherytes). LevelId is normally zero.
+    private static bool Matches(in Entry row, in Node node) =>
+        row.AetheryteId == node.Id && row.TerritoryTypeId == node.Zone &&
+        row.PlaceNameId == node.Place && (row.PlaceNameId2 == 0 || row.PlaceNameId2 == node.Place) &&
+        (row.LevelId == 0 || row.LevelId == node.Level);
 
-    internal static int Index(ReadOnlySpan<Entry> entries, Node from, Node to, out int current)
+    // TeleportToAetheryte uses CurrentAetheryte and the destination's zero-based
+    // index in Entries. The SDK's IsCurrent flag is a separate display marker.
+    internal static int Index(ReadOnlySpan<Entry> entries, int current, Node from, Node to, out string reason)
     {
-        current = -1;
+        reason = "列表或起终点无效";
         if (entries.Length is < 2 or > 64 || !Distinct(from, to)) return -1;
+        reason = "当前站序号越界";
+        if ((uint)current >= (uint)entries.Length) return -1;
+        reason = "当前站与交互水晶不符";
+        if (!Matches(entries[current], from)) return -1;
         int target = -1;
         for (int i = 0; i < entries.Length; i++)
         {
             ref readonly var row = ref entries[i];
-            if (!row.IsCurrent && Matches(row, from)) return -1;
-            if (row.IsCurrent)
+            if (i == current) continue;
+            if (row.AetheryteId == from.Id || row.PlaceNameId == from.Place || row.PlaceNameId2 == from.Place)
             {
-                if (current >= 0 || !Matches(row, from)) return -1;
-                current = i;
+                reason = "当前站重复";
+                return -1;
             }
-            if (!Matches(row, to)) continue;
-            if (target >= 0 || row.IsCurrent || row.IsLocked || row.IsUnusable) return -1;
+            if (row.AetheryteId != to.Id && row.PlaceNameId != to.Place && row.PlaceNameId2 != to.Place) continue;
+            if (target >= 0) { reason = "目标站重复"; return -1; }
+            if (!Matches(row, to)) { reason = "目标站编号、区域或地名不符"; return -1; }
+            if (row.IsLocked || row.IsUnusable) { reason = "目标站锁定或不可用"; return -1; }
             target = i;
         }
-        return current < 0 ? -1 : target;
+        reason = target < 0 ? "未找到目标站" : "";
+        return target;
+    }
+
+    // Do not carry a successful sample through an incomplete or reordered list.
+    internal sealed class ListCheck
+    {
+        private (int Current, int Target, int Count)? candidate;
+        private long since;
+        internal void Reset() => candidate = null;
+
+        internal bool Ready(long now, int current, int index, int count)
+        {
+            if (index < 0 || index >= count || current < 0 || current >= count || current == index)
+            {
+                Reset();
+                return false;
+            }
+            if (candidate != (current, index, count))
+            {
+                candidate = (current, index, count);
+                since = now;
+                return false;
+            }
+            return now - since >= 250;
+        }
+    }
+
+    private HousingMenuState WaitList(string reason)
+    {
+        selection.Reset();
+        listReason = reason;
+        Status = $"正在核对{target.Name}（{reason}）。";
+        return HousingMenuState.Waiting;
+    }
+
+    private void TraceRows(ReadOnlySpan<Entry> rows, int current, int index, string reason)
+    {
+        if (trace == null || snapshots >= 3 || lastSnapshot == (rows.Length, current, index, reason)) return;
+        lastSnapshot = (rows.Length, current, index, reason);
+        ++snapshots;
+        var text = new System.Text.StringBuilder();
+        text.Append($"住宅区 {source.Zone}，起点 {source.Id}/{source.Place}，目标 {target.Id}/{target.Place}，");
+        text.Append($"共 {rows.Length} 行，当前 {current}，目标行 {index}，{(index < 0 ? reason : "核对通过")}。");
+        text.Append(" 行号=住宅编号/地名1/地名2/区域/落点/组/锁定/禁用/标记");
+        for (int i = 0; i < rows.Length; i++)
+        {
+            ref readonly var r = ref rows[i];
+            text.Append($" {i}={r.AetheryteId}/{r.PlaceNameId}/{r.PlaceNameId2}/{r.TerritoryTypeId}/{r.LevelId}/{r.GroupIndex}/");
+            text.Append($"{(r.IsLocked ? 1 : 0)}/{(r.IsUnusable ? 1 : 0)}/{(r.IsCurrent ? 1 : 0)}");
+        }
+        trace(text.ToString());
     }
 
     internal HousingMenuState Poll(long now, long lastStateError = 0)
@@ -287,7 +352,8 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
         if (now < next) return HousingMenuState.Waiting;
         next = now + 150;
         if (step == Step.Ready) return Ready(now);
-        if (now - since > 12000) return Block("未能核实住宅区小水晶列表，未尝试其他传送。");
+        if (now - since > 12000)
+            return Block($"住宅小水晶核验超时（{(listReason.Length == 0 ? "未收到菜单反馈" : listReason)}）。");
         if (opening.ForeignEvent(flags[ConditionFlag.OccupiedInQuestEvent], instance))
             return Block("打开住宅小水晶前已有其他事件，未接管。");
         if (Unsafe || Conflict || !request.InWard(player.CurrentWorld.RowId, client.TerritoryType, HousingMenu.CurrentWard()) ||
@@ -308,31 +374,39 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
         }
         if (unit.IsNull || !unit.IsVisible || !unit.IsReady || unit.Name != "TelepotTown" ||
             agent == null || !agent->IsAgentActive() || !agent->IsAddonReady() || agent->Data == null)
-            return listId == 0 ? HousingMenuState.Waiting : Block("住宅区传送窗口已关闭。");
+        {
+            if (listId != 0) return Block("住宅区传送窗口已关闭。");
+            return WaitList(unit.IsNull || !unit.IsVisible ? "传送窗口尚未显示" :
+                !unit.IsReady || unit.Name != "TelepotTown" ? "传送窗口尚未就绪" :
+                agent == null || !agent->IsAgentActive() ? "传送代理未激活" :
+                !agent->IsAddonReady() ? "传送代理尚未就绪" : "列表数据为空");
+        }
         var menu = (AtkUnitBase*)unit.Address;
         if (menu->Id == 0 || agent->GetAddonId() != menu->Id || listId != 0 && listId != menu->Id ||
             menu->UiFlagsHideCount != 0 || menu->RootNode == null || !menu->RootNode->IsVisible())
             return Block("住宅区传送窗口与当前行程不符。");
         listId = menu->Id;
         int count = agent->Data->AetheryteCount;
+        int current = agent->Data->CurrentAetheryte;
         var rows = agent->Data->Entries;
-        if (count < 2 || count > rows.Length) { candidate = null; return HousingMenuState.Waiting; }
-        var index = Index(rows[..count], source, target, out int current);
-        if (index < 0) { candidate = null; return HousingMenuState.Waiting; }
-        if (candidate != (current, index, count))
+        if (count < 2 || count > rows.Length) return WaitList($"列表行数异常 {count}/{rows.Length}");
+        var entries = rows[..count];
+        int index = Index(entries, current, source, target, out var reason);
+        TraceRows(entries, current, index, reason);
+        if (index < 0) return WaitList(reason);
+        listReason = "等待起终点序号稳定";
+        if (!selection.Ready(now, current, index, count))
         {
-            candidate = (current, index, count);
-            stable = now;
+            Status = $"已核对{source.Name}至{target.Name}，等待传送列表稳定。";
             return HousingMenuState.Waiting;
         }
-        if (now - stable < 250) return HousingMenuState.Waiting;
         step = Step.Observe;
         stable = 0;
         since = now;
         Status = $"已请求免费传送至{target.Name}，等待确认落点。";
         agent->TeleportToAetheryte((byte)index);
 #if JOURNAL
-        JourneyJournal.Note("已提交住宅小水晶中转", "免费，等待游戏落点");
+        JourneyJournal.Note("已提交住宅小水晶中转", $"行 {current} → {index}，免费，等待游戏落点");
 #endif
         return HousingMenuState.Submitted;
     }

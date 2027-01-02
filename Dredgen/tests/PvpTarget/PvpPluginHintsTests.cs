@@ -7,7 +7,7 @@ internal static class PvpPluginHintsTests
     {
         static PvpPluginHints Inspect(params Provider[] providers) =>
             PvpPluginHints.Inspect(providers, name => (name.Name, name.Version?.Revision) is
-                ("BossMod", 29) or ("BossModReborn", 37 or 39));
+                ("BossMod", 29) or ("BossModReborn", 37 or 39 or 40));
 
         var missing = Inspect();
         check(missing.Wrath?.Contains("下载安装并启用 WrathCombo 1.0.4.29") == true &&
@@ -30,6 +30,10 @@ internal static class PvpPluginHintsTests
         var older = Inspect(reborn with { Version = new(7, 5, 8, 37) });
         check(older is { Boss: null, Report: null } && older.Reborn?.Contains("核对版本") == true,
             "receipts and Reborn queue use separate compatibility rules");
+        check(Inspect(reborn with { Version = new(7, 5, 8, 40) }, wrath) == default,
+            "Reborn 40 covers queue, blessing and reports");
+        check(Inspect(reborn with { Version = new(7, 5, 8, 41) }) is { Reborn: not null, Report: not null },
+            "unknown Reborn builds are not advertised as compatible");
         var newer = boss with { Version = new(7, 5, 8, 30) };
         check(Inspect(newer) is { Boss: null, Report: not null }, "target adapter is independent of receipt versions");
         check(Inspect(newer, reborn, wrath with { Loaded = false }, wrath) == default &&

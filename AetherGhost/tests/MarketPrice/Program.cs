@@ -87,6 +87,35 @@ Check(calls.Count == 9 && calls[8].Cancel.IsCancellationRequested, "disable canc
 lookup.Dispose();
 Check(lookup.Poll(23167, true, 105000) == null, "unload stops polling");
 
+calls.Clear();
+using (var shared = new MarketLookup((id, hq, token) =>
+{
+    var job = new TaskCompletionSource<MarketResult>();
+    calls.Add((id, hq, job, token));
+    return job.Task;
+}))
+{
+    Check(shared.SaleQuote(23167, 10) == MarketResult.Loading &&
+        calls.Count == 1 && calls[0].High == false, "sale requests NQ only, without a hover");
+    shared.Poll(23167, true, 20);
+    shared.Poll(23167, true, 300);
+    shared.Reset();
+    Check(!calls[0].Cancel.IsCancellationRequested && calls.Count == 1, "disabling hover leaves the sale live");
+    calls[0].Job.SetResult(low);
+    Check(shared.SaleQuote(23167, 400) == low, "read NQ sale result");
+    shared.Poll(23167, true, 500);
+    Check(shared.Poll(23167, true, 750)?.First == low && calls.Count == 2 && calls[1].High == true,
+        "tooltip reuses sale NQ independently of HQ");
+    shared.Reset();
+    Check(shared.SaleQuote(23167, 60010) == MarketResult.Loading && calls.Count == 3, "sale refuses expired quotes");
+    calls[2].Job.SetResult(MarketResult.Limited with { BackoffMs = 30000 });
+    Check(shared.SaleQuote(23167, 60020) == MarketResult.Limited &&
+        shared.SaleQuote(2, 62000) == MarketResult.Limited && calls.Count == 3, "sale honors rate limiting");
+    shared.SaleQuote(2, 93000);
+    shared.CancelSaleQuote();
+    Check(calls.Count == 4 && calls[3].Cancel.IsCancellationRequested, "closing a shop cancels its request");
+}
+
 foreach (var quality in new bool?[] { true, false, null })
 {
     var target = "";

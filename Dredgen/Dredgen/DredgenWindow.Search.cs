@@ -6,7 +6,7 @@ namespace LocalToolkit;
 internal sealed partial class DredgenWindow
 {
     private sealed record SearchRoute(FeatureSearch.Entry Index, Page Page, HelpTopic? Topic, uint Job = 0,
-        bool IsGuide = false)
+        int ManualPage = -1)
     {
         internal string Title => Index.Title;
         internal string Path => Index.Path;
@@ -53,8 +53,11 @@ internal sealed partial class DredgenWindow
     private static SearchRoute[] BuildCatalog()
     {
         var items = new List<SearchRoute>();
-        items.Add(new(FeatureSearch.Index(GuideTitle, "主菜单", "入门 快速上手 /dredgen guide"),
-            Page.Jobs, null, IsGuide: true));
+        items.Add(new(FeatureSearch.Index("功能介绍", "使用说明", "功能说明 /dredgen help"), Page.Manual, null, ManualPage: 0));
+        items.Add(new(FeatureSearch.Index(GuideTitle, "使用说明", "入门 快速上手 /dredgen guide"), Page.Manual, null, ManualPage: 1));
+        items.Add(new(FeatureSearch.Index("更新历史", "使用说明", "版本 更新记录"), Page.Manual, null, ManualPage: 2));
+        items.Add(new(FeatureSearch.Index("致谢", "使用说明", "作者 贡献者"), Page.Manual, null, ManualPage: 3));
+        items.Add(new(FeatureSearch.Index("插件推荐", "使用说明", "订阅 DR Daily Routines 兼容公告"), Page.Manual, null, ManualPage: 4));
         foreach (var (page, _, _, title, subtitle) in Navigation)
             items.Add(new(FeatureSearch.Index(title, "主菜单", subtitle), page, null));
         foreach (var topic in Topics)
@@ -109,7 +112,7 @@ internal sealed partial class DredgenWindow
         if ((uint)index >= (uint)matches.Length) return;
         var previous = search;
         var result = matches[index];
-        if (result.IsGuide) OpenGuide();
+        if (result.ManualPage >= 0) OpenManual(result.ManualPage);
         else if (result.Topic is { } topic)
         {
             Visit(topic);

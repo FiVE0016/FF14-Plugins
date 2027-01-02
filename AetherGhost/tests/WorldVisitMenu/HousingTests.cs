@@ -16,6 +16,8 @@ internal static class HousingTests
     {
         var api = new Data(game);
         CheckStreets(game, api, check);
+        CheckListTiming(check);
+        CheckHistory(worlds, check);
         QuickWorldVisit.Replay(api, worlds, check);
         var world = WorldVisitCatalog.Resolve(worlds, "太阳海岸", 0);
         HousingAddress Parse(string s) => HousingAddress.Parse(worlds, world.Id, s);
@@ -35,6 +37,7 @@ internal static class HousingTests
                 HousingMenu.HubCity(d.Hub, d.Zone) == d.CityZone && d.Point != default, "主城与住宅区配对");
             var nodes = HousingNetwork.Nodes(api, d.Zone);
             check(nodes.Length == (d.Zone == 979 ? 18 : 16), "住宅区分区传送网");
+            CheckList(game, nodes, check);
             for (var i = 1; i <= 60; ++i)
             {
                 var ward = (i - 1) % 30 + 1;
@@ -52,14 +55,20 @@ internal static class HousingTests
                     from.Division == other && to.Division == a.Division &&
                     HousingNetwork.Arrived(to, a.Division, to.Arrival) && !HousingNetwork.Arrived(to, other, to.Arrival),
                     "跨分区到达后验证落点");
-                static Entry Row(HousingNetwork.Node n, bool current) => new() { IsCurrent = current, LevelId = n.Level,
-                    TerritoryTypeId = (ushort)n.Zone, AetheryteId = n.Id, PlaceNameId = (ushort)n.Place };
-                var src = Row(from, true);
-                var dest = Row(to, false);
-                int Index(params Entry[] rows) => HousingNetwork.Index(rows, from, to, out _);
-                check(Index(src, dest) == 1 && Index(dest, src) == 0 && Index(src, dest, dest) < 0 &&
-                    Index(src, dest with { IsLocked = true }) < 0 && Index(src, dest with { IsUnusable = true }) < 0 &&
-                    Index(src, dest with { LevelId = from.Level }) < 0, "传送行按实时身份核对");
+                var src = Row(from);
+                var dest = Row(to);
+                int Index(int current, params Entry[] rows) => HousingNetwork.Index(rows, current, from, to, out _);
+                check(Index(0, src, dest) == 1 && Index(1, dest, src) == 0 &&
+                    Index(0, src, dest with { IsCurrent = true }) == 1 &&
+                    Index(1, src with { IsCurrent = true }, dest) < 0 &&
+                    Index(-1, src, dest) < 0 && Index(255, src, dest) < 0 && Index(0, src) < 0 &&
+                    Index(0, src, dest, dest) < 0 && Index(0, src, dest, src) < 0 &&
+                    Index(0, src, dest with { IsLocked = true }) < 0 && Index(0, src, dest with { IsUnusable = true }) < 0 &&
+                    Index(0, src with { AetheryteId = (ushort)from.Id }, dest) < 0 &&
+                    Index(0, src, dest with { AetheryteId = (ushort)to.Id }) < 0 &&
+                    Index(0, src, dest with { TerritoryTypeId = 0 }) < 0 &&
+                    Index(0, src, dest with { PlaceNameId2 = src.PlaceNameId }) < 0 &&
+                    Index(0, src, dest with { LevelId = from.Level }) < 0, "传送行按实时身份核对");
 
                 var street = HousingPlots.Street(api, d.Zone, i)!.Value;
                 var same = nodes.Where(n => n.Division == a.Division).ToArray();
@@ -79,8 +88,9 @@ internal static class HousingTests
                     "不绕路、不选本地站、不跨错分区、不接受错误门点");
                 var origin = Row(far, true);
                 var destination = Row(nearest, false);
-                int SameIndex(params Entry[] rows) => HousingNetwork.Index(rows, far, nearest, out _);
-                check(SameIndex(origin, destination) == 1 && SameIndex(destination, origin) == 0 &&
+                int SameIndex(params Entry[] rows) => HousingNetwork.Index(rows, 0, far, nearest, out _);
+                check(SameIndex(origin, destination) == 1 && SameIndex(destination, origin) < 0 &&
+                    HousingNetwork.Index([destination, origin], 1, far, nearest, out _) == 0 &&
                     SameIndex(origin, origin with { IsCurrent = false }, destination) < 0 &&
                     SameIndex(origin, destination, destination) < 0 && SameIndex(origin, destination with { IsLocked = true }) < 0 &&
                     SameIndex(origin, destination with { IsUnusable = true }) < 0 &&
@@ -94,6 +104,91 @@ internal static class HousingTests
                     "同区原地或分区错误不算抵达");
             }
         }
+    }
+
+    // The native housing branch leaves LevelId at zero. IsCurrent can be clear on every row.
+    private static Entry Row(HousingNetwork.Node n, bool marked = false) => new()
+    {
+        AetheryteId = n.Id, TerritoryTypeId = (ushort)n.Zone, PlaceNameId = (ushort)n.Place,
+        PlaceNameId2 = (ushort)n.Place, IsCurrent = marked
+    };
+
+    private static void CheckList(GameData game, HousingNetwork.Node[] nodes, System.Action<bool, string> check)
+    {
+        var sheet = game.Excel.GetSheet<HousingAethernet>();
+        var ordered = nodes.OrderBy(n => sheet.GetRow(n.Id).Order).ToArray();
+        var rows = ordered.Select(n => Row(n)).ToArray();
+        var reversed = rows.Reverse().ToArray();
+        for (int i = 0; i < rows.Length; ++i)
+        for (int j = 0; j < rows.Length; ++j)
+        {
+            var from = ordered[i];
+            var to = ordered[j];
+            var allowed = from.Division != to.Division || (i != j && Vector3.DistanceSquared(from.Position, to.Arrival) >= 60 * 60);
+            var index = HousingNetwork.Index(rows, i, from, to, out var reason);
+            var other = HousingNetwork.Index(reversed, rows.Length - i - 1, from, to, out _);
+            check(index == (allowed ? j : -1) && other == (allowed ? rows.Length - j - 1 : -1),
+                $"住宅列表 {from.Id} → {to.Id} 顺序与倒序，{reason}");
+        }
+        if (ordered[0].Zone != 340) return;
+        int bridge = Array.FindIndex(ordered, n => n.Id == 1966103);
+        int southwest = Array.FindIndex(ordered, n => n.Id == 1966101);
+        int extension = Array.FindIndex(ordered, n => n.Id == 1966108);
+        rows[southwest].IsCurrent = true;
+        var source = ordered[bridge];
+        var target = ordered[extension];
+        check(source.Division == 1 && target.Division == 2 && ordered[southwest].Division == 1 &&
+            HousingNetwork.Index(rows, bridge, source, target, out _) == extension &&
+            HousingNetwork.Index(rows, southwest, source, target, out _) < 0,
+            "紫水栈桥到扩建区西南区，忽略普通区西南区的独立标记");
+        rows[extension].IsLocked = true;
+        check(HousingNetwork.Index(rows, bridge, source, target, out _) < 0,
+            "扩建区西南区不可用时不改选普通区西南区");
+    }
+
+    private static void CheckHistory(VisitWorld[] worlds, System.Action<bool, string> check)
+    {
+        var saved = new Dictionary<ulong, string[]>();
+        HousingAddress[] Read(ulong owner = 1) => HousingHistory.Read(saved, owner, worlds);
+        var first = new HousingAddress(worlds[0], HousingDistrict.All[1], 17, 44);
+        for (var i = 1; i <= 12; ++i)
+            saved[1] = HousingHistory.Prepend(Read(), first with { Plot = i });
+        check(Read().Length == 10 && Read()[0].Plot == 12 && Read()[9].Plot == 3, "默认保留最近 10 个地址");
+        var again = Read()[5];
+        saved[1] = HousingHistory.Prepend(Read(), again);
+        check(Read()[0] == again && Read()[1].Plot == 12 && Read()[9].Plot == 3 &&
+            Read().Distinct().Count() == 10, "重复地址置顶，不挤掉其他记录");
+        saved[2] = [first.HistoryKey, (first with { World = worlds[1] }).HistoryKey];
+        check(Read(2).Length == 2 && Read(2)[0].Division == 2 && Read(2)[1].World == worlds[1] &&
+            Read()[0] == again && Read(3).Length == 0 && Read(0).Length == 0, "按角色隔离、同门牌区分具体服务器");
+        saved[1] = [null!, "", "1/340/17/44", "bad", (first with { Plot = 61 }).HistoryKey, first.HistoryKey, first.HistoryKey];
+        check(Read().SequenceEqual([first]), "过滤无效服务器、无效门牌及重复记录");
+
+        var previous = Enumerable.Range(1, 15).Select(plot => first with { Plot = plot }).ToArray();
+        saved[1] = HousingHistory.Prepend(previous, first, 13);
+        check(saved[1].Length == 13 && HousingHistory.Read(saved, 1, worlds, 13)
+            .SequenceEqual(previous.Prepend(first).Take(13)), "上限可超过 10，写入时淘汰最旧的地址");
+        saved[1] = ["bad", first.HistoryKey, .. saved[1]];
+        check(HousingHistory.Read(saved, 1, worlds, 3).SequenceEqual([first, previous[0], previous[1]]),
+            "调低上限后只读最近的有效地址，重复项不占名额");
+        check(HousingHistory.Read(saved, 1, worlds, 0).SequenceEqual([first]) &&
+            HousingHistory.Prepend(previous, first, -1).SequenceEqual([first.HistoryKey]),
+            "非正数上限按 1 处理，保留最新地址");
+        saved[1] = HousingHistory.Prepend([previous[0], first, .. previous], first, int.MaxValue);
+        check(saved[1].Length == previous.Length + 1 && HousingHistory.Read(saved, 1, worlds, int.MaxValue)
+            .SequenceEqual(previous.Prepend(first)), "最大上限按实际条目数处理，置顶并去重后保留全部地址");
+    }
+
+    private static void CheckListTiming(System.Action<bool, string> check)
+    {
+        var list = new HousingNetwork.ListCheck();
+        check(!list.Ready(0, 6, 11, 16) && !list.Ready(150, 6, 11, 16) && list.Ready(300, 6, 11, 16) &&
+            !list.Ready(450, 6, -1, 16) && !list.Ready(600, 6, 11, 16) &&
+            !list.Ready(900, 6, 10, 16) && !list.Ready(1200, 5, 10, 16) &&
+            !list.Ready(1500, 5, 10, 15) && !list.Ready(1749, 5, 10, 15) && list.Ready(1750, 5, 10, 15),
+            "当前站、目标行或行数变化时重新计时");
+        list.Reset();
+        check(!list.Ready(2100, 5, 10, 15) && !list.Ready(2400, 5, 5, 15), "重新开窗不继承上次核验结果");
     }
 
     private static void CheckStreets(GameData game, IDataManager api, System.Action<bool, string> check)

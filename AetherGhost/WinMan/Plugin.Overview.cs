@@ -154,7 +154,6 @@ internal sealed partial class WindowManagerModule
                     item.Toggle();
                     on = item.Enabled;
                     actionError = null;
-                    overviewStatus?.Record("开关", "请求切换" + item.Title);
                 }
                 catch (Exception ex)
                 {

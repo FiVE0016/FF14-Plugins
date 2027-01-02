@@ -69,7 +69,7 @@ internal static partial class ToolboxHelp
             "外部调整在重载和切换模式后仍然保留。点击对应的「恢复统一」让这一项重新跟随。操作不会改写原插件的设置。",
             "WrathCombo 的「需要 即刻咏唱/连续咏唱」控制是否允许读条。外部开启后尊重这项要求，关闭也需遵守 AETHER GHOST 的「仅瞬发复活」限制。",
         ],
-        Scope: "支持 WrathCombo 1.0.4.29 和原版 BossMod 7.5.8.26、7.5.8.29。Reborn 7.5.8.37、7.5.8.39 接入复活队列，自动复活由 WrathCombo 或工具箱负责，保留手排时间轴。首次读取建立记录。旧版启用保留即刻的用户自动沿用「不主动用即刻」。");
+        Scope: "支持 WrathCombo 1.0.4.29 和原版 BossMod 7.5.8.26、7.5.8.29。Reborn 7.5.8.37、7.5.8.39、7.5.8.40 接入复活队列，自动复活由 WrathCombo 或工具箱负责，保留手排时间轴。首次读取建立记录。旧版启用保留即刻的用户自动沿用「不主动用即刻」。");
 
     internal static readonly HelpTopic InstantRaiseOnly = new(
         "仅瞬发复活",
@@ -571,9 +571,10 @@ internal static partial class ToolboxHelp
             "点击侧栏底部的「轨道转移」、窄窗口顶部的地球图标，或输入 /agtravel 打开旅行页。可搜索、收藏已解锁的大水晶，按当前报价传送。组队时不会发起邀请队友的传送。不许付款时会拦截收费传送。",
             "在传送页按地区筛选大水晶，也能直达个人房屋、部队房屋和个人公寓。住宅只显示当前角色可用的报价。跨服页按原大区分组，服名与访问资格以游戏列表为准。",
             "在「按址前往」选择服务器、主城与住宅区，填写区号（1–30）和房号（1–60）。例如 /agtravel house 太阳海岸 海都 1 31。地面骑乘时先下马，需要时先跨服，再经主城大水晶和住宅区小水晶前往门外。飞行中请先着陆，需已解锁相应传送。不会进屋。",
+            "「按址前往」的地址表单下方是「收藏与备注」和「历史记录」。点行内「前往」直接出发，点地址文字只回填。两份列表都能直接收藏、取消收藏和编辑备注，点击「备注」后核对门牌再保存。收藏不限条数，可按备注、服务器、住宅区或门牌查找。历史上限按角色设置，默认 10 条，调低时先确认要移除的记录。清空历史不影响收藏和备注。取消收藏保留备注，编辑时留空保存可删除备注。",
             "在「大国防联军」选择主城。前往所属军团的兵营时会尝试进门，其他军团停在门口。交军票只到人事负责人旁，不提交装备。",
-            "回旅馆可自动选择或指定目的地。优先由探路者带路至前台，失败时改用 SPARROW。AETHER GHOST 核实接待员和菜单后办理入住。",
-            "输入 /agworld 打开跨服。优先使用探路者。使用原生交通时，自动模式在三大主城优先使用本城大水晶，其他区域默认前往海都。SPARROW 可通过已核实的免费出口步行换区。跨区沿用旗标费用设置，允许付费时可能消耗普通传送费。",
+            "回旅馆可自动选择或指定目的地。优先由 SPARROW 带路至前台，寻路失败或不可用时可改用探路者。AETHER GHOST 核实接待员和菜单后办理入住。",
+            "输入 /agworld 打开跨服。优先使用 SPARROW 和游戏原生选服界面。自动模式在三大主城优先使用本城大水晶，其他区域默认前往海都。SPARROW 可通过已核实的免费出口步行换区。跨区沿用旗标费用设置，允许付费时可能消耗普通传送费。",
             "点击「收藏」后，可在「快捷键与热键栏 → 热键栏」把专属跨服按钮拖至空位。回原服按当前角色的原始服务器判断。只会复用相同宏或经本页授权创建个人宏。",
             "AETHER GHOST 读取游戏原生服务器列表，只选择本次目标。若已直接排队就等待游戏反馈，不再点击。战斗、手动移动、取消键或新的手动技能会让 AETHER GHOST 停止。游戏受理后可能仍会继续排队，取消排队请用原生界面。",
         ],
@@ -586,7 +587,7 @@ internal static partial class ToolboxHelp
             "前往旗标可从「快捷键与热键栏」拖出。面板、热键栏和 /agflag 共用一个开关，再按一次可停止行程和待恢复的路线。手动移动后自动续行。",
             "使用 SPARROW 时可分别开关长途自动骑乘和飞行。已骑乘时沿用当前坐骑。可指定已解锁坐骑，自动选择或指定坐骑未解锁时用游戏坐骑轮盘。",
             "最短耗时优先快，最低费用优先省钱，两者都可能自动消耗金币。不许付款时只走免费路线，AETHER GHOST 可使用零报价的普通大水晶。",
-            "自动接近优先 SPARROW，其次是 Navex、vnavmesh 和 MTR。也可限定为仅使用 MTR 或 vnavmesh。旗标优先使用探路者，由它选择坐骑和交通方式。组队、禁止付款或行程失败时改用 SPARROW 和游戏交通。",
+            "自动接近优先 SPARROW，其次是 Navex、vnavmesh 和 MTR。也可限定为仅使用 MTR 或 vnavmesh。旗标优先使用 SPARROW 和游戏交通，寻路失败或不可用时可改用探路者。组队或禁止付款时不调用探路者。",
             "切换引擎前先确认原路线已释放。其他路线正在运行、暂停或状态不明时，自动接近和身位、群攻站位建议会让行。",
             "不接管第三方插件的路线。手动移动或点击停止会结束本次接近，仅取消能确认属于工具箱的路径。",
         ],
@@ -699,6 +700,7 @@ internal static partial class ToolboxHelp
         ("窗口行为与诊断",
         [
             WindowHelpTopics.MouseClickThrough,
+            WindowHelpTopics.DutyFinder,
             WindowHelpTopics.ShiftDock,
             WindowHelpTopics.MultiMonitorPerformance,
             WindowHelpTopics.SeparateViewports,
@@ -746,13 +748,14 @@ internal static partial class ToolboxHelp
         [
             MaintenanceHelpTopics.MarketHover, MaintenanceHelpTopics.MarketSplitQuality,
             MaintenanceHelpTopics.Potions, MaintenanceHelpTopics.PotionDutyOnly, MaintenanceHelpTopics.PotionCombatOnly,
-            MaintenanceHelpTopics.BestGearset, MaintenanceHelpTopics.Repair, MaintenanceHelpTopics.Dresser,
+            MaintenanceHelpTopics.CharacterGearset, MaintenanceHelpTopics.BestGearset, MaintenanceHelpTopics.Repair,
+            MaintenanceHelpTopics.VendorSale, MaintenanceHelpTopics.Dresser,
             MaintenanceHelpTopics.Cabinet, MaintenanceHelpTopics.CabinetModified,
         ]),
         ("插件汉化", [MaintenanceHelpTopics.Translations, .. MaintenanceHelpTopics.TranslationOptions.Values]),
         ("插件中心", [MaintenanceHelpTopics.PluginCenter, MaintenanceHelpTopics.Launcher]),
         ("卫月设置", [MaintenanceHelpTopics.HostSettings]),
-        ("维护 · 重复功能与最近事件", [MaintenanceHelpTopics.Overlaps, MaintenanceHelpTopics.Activity]),
+        ("维护 · 重复功能", [MaintenanceHelpTopics.Overlaps]),
         ("维护 · 内存诊断", [MemoryHelpTopics.Diagnostics]),
         ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.ExitCountdown,
             MaintenanceHelpTopics.DeveloperModeNotice, MaintenanceHelpTopics.Idle]),
@@ -795,7 +798,6 @@ internal static partial class ToolboxHelp
             SameLineIfFits(ImGui.CalcTextSize("设置角落三角形").X + 2 * ImGui.GetStyle().FramePadding.X);
             if (ImGui.Button("设置角落三角形")) ToolboxUi.OpenTopic?.Invoke(WindowHelpTopics.HideToCorner);
             ImGui.Spacing();
-            CompanionPlugins.Draw();
             ImGui.Separator();
             ImGui.TextWrapped("按设置页查找功能，展开说明后可点「前往设置」。上方可搜功能、职业、命令或拼音首字母，如输入 FH 查找复活。");
             ImGui.TextWrapped("点设置旁的「?」查看说明或收藏。用 /windowfix 打开 AETHER GHOST，用 /dredgen 打开 DREDGEN。");

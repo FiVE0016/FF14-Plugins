@@ -29,7 +29,7 @@ internal sealed partial class WindowManagerModule
         // Stable page and icon IDs are also used by the search index.
         (ToolPage? Page, int Icon)[] menu =
         [
-            (null, 1), (ToolPage.Tutorial, 2), (ToolPage.Combat, 3),
+            (null, 1), (ToolPage.Combat, 3),
             (ToolPage.Support, 4), (ToolPage.Mobility, 5), (ToolPage.Windows, 6),
             (ToolPage.Input, 24), (ToolPage.Items, 7),
             (ToolPage.Plugins, 17), (ToolPage.Languages, 8), (ToolPage.HostSettings, 12),
@@ -42,7 +42,6 @@ internal sealed partial class WindowManagerModule
     internal static string MenuTitle(ToolPage? item) => item switch
     {
         null => "我的收藏",
-        ToolPage.Tutorial => "新手教程",
         ToolPage.Combat => "PvE 战斗",
         ToolPage.Support => "治疗与支援",
         ToolPage.Mobility => "移动与寻路",
@@ -220,14 +219,14 @@ internal sealed partial class WindowManagerModule
             }
             else if (hovered) draw.AddRectFilled(start, end, hover, .24f * em);
             var anchor = new Vector2(left + 1.3f * em, mid);
-            var color = active || item == ToolPage.Tutorial ? Ice : hovered ? White : Text;
+            var color = active ? Ice : hovered ? White : Text;
             if (item == ToolPage.Input) InputSettingsPage.DrawIcon(anchor, em * 1.12f, color);
             else art?.Symbol(icon, anchor, 1.12f * em, color);
             var title = MenuTitle(item);
             var number = (i + 1).ToString("00");
             var labelX = left + 2.49f * em;
             var numberX = right - .38f * em - ImGui.CalcTextSize(number).X;
-            Label(new(labelX, mid), title, active || hovered ? White : item == ToolPage.Tutorial ? Ice : Text, right - labelX);
+            Label(new(labelX, mid), title, active || hovered ? White : Text, right - labelX);
             if (labelX + ImGui.CalcTextSize(title).X + .32f * em <= numberX)
                 Label(new(numberX, mid), number, active ? White : Muted, right - numberX);
             y += row;

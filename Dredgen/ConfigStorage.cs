@@ -73,6 +73,11 @@ internal sealed class ConfigStorage(Func<string?> read, Action<string> write)
         {
             if (type == typeof(string[])) return array.Select(v => (string?)v).ToArray();
             if (type == typeof(int[])) return array.Select(v => (int)v).ToArray();
+            if (defaults is HashSet<uint> ids)
+            {
+                foreach (var item in array) ids.Add((uint)item);
+                return ids;
+            }
             if (defaults is HashSet<string> set)
             {
                 foreach (var item in array) set.Add(((string?)item)!);
@@ -126,7 +131,7 @@ internal sealed class ConfigStorage(Func<string?> read, Action<string> write)
         var type = value.GetType();
         if (type.IsEnum) return new JValue(Convert.ToInt64(value, CultureInfo.InvariantCulture));
         if (type.IsPrimitive || value is string) return new JValue(value);
-        if (value is Array or HashSet<string>) return new JArray(value);
+        if (value is Array or HashSet<string> or HashSet<uint>) return new JArray(value);
 
         var obj = new JObject();
         if (value is not ShortcutBinding) obj["$type"] = Tag(type);

@@ -74,6 +74,7 @@ internal sealed class BossPluginSwitch(IDalamudPluginInterface pi, ICondition co
                 return;
             }
             var ipc = pi.GetIpcSubscriber<IReadOnlyList<string>, bool, IReadOnlyList<string>>("BossMod.Configuration");
+            var rebornIpc = pi.GetIpcSubscriber<List<string>, bool, List<string>>("BossModReborn.Configuration");
             var (original, reborn) = BossPluginLoader.Bind(typeof(IDalamudPluginInterface).Assembly);
             status = null;
             pending = WinMan.PluginCatalog.RunExclusive(async () =>
@@ -81,7 +82,7 @@ internal sealed class BossPluginSwitch(IDalamudPluginInterface pi, ICondition co
                 try
                 {
                     var result = await BossSwitchPlan.Switch(useReborn ? original : reborn, useReborn ? reborn : original,
-                        () => ipc.HasFunction, Report).ConfigureAwait(false);
+                        () => ipc.HasFunction || rebornIpc.HasFunction, Report).ConfigureAwait(false);
                     log.Information("[BossMod 切换] {Result}", result);
                     return result;
                 }

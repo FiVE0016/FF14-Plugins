@@ -99,11 +99,8 @@ internal sealed partial class WindowManagerModule
             if (content)
             {
                 if (listing) DrawResults();
-                else if (page == ToolPage.Tutorial)
-                {
-                    if (TutorialGuide?.Draw() != false) LeaveTutorial();
-                }
-                else if (page == ToolPage.Manual) ToolboxHelp.DrawManual();
+                else if (page == ToolPage.Manual)
+                    GuideTabs.Draw(ref manualPage, TutorialGuide, ToolboxHelp.DrawManual, DrawUpdates);
                 else DrawPage();
             }
         }
@@ -122,7 +119,7 @@ internal sealed partial class WindowManagerModule
         var title = query ? "搜索结果" : MenuTitle(favorites ? null : page);
         var hint = query ? "按回车打开首项" : favorites ? "常用功能与快捷入口" : page switch
         {
-            ToolPage.Tutorial => "从常用入口开始，随时可以重看",
+            ToolPage.Manual => GuideTabs.Titles[manualPage],
             ToolPage.Combat => "选敌、技能与输出循环",
             ToolPage.Support => "复活、治疗与队伍支援",
             ToolPage.Mobility => "寻路、站位与机制避险",
@@ -170,6 +167,7 @@ internal sealed partial class WindowManagerModule
         var w = b.X - a.X;
         var h = b.Y - a.Y;
         var dim = WithOpacity(ink, .39f);
+        var first = draw.VtxBuffer.Size;
         Span<Vector2> points = stackalloc Vector2[ContourSamples];
         for (var row = 0; row < Contours.Length; ++row)
         {
@@ -178,8 +176,7 @@ internal sealed partial class WindowManagerModule
                 points[i] = new(a.X + w * i / (ContourSamples - 1), a.Y + profile[i] * h);
             draw.AddPolyline(ref points[0], ContourSamples, row % 5 == 0 ? ink : dim, ImDrawFlags.None, 1f);
         }
-        var fade = WithOpacity(UiPaint.Ink(UiPart.Window, ToolboxUi.Backdrop(0xB4060403)), (ink >> 24) / 255f);
-        draw.AddRectFilledMultiColor(a, new(a.X + w * .38f, b.Y), fade, 0, 0, fade);
+        GuideArt.FadeLeft(draw, first, a.X, w * .38f);
     }
 
     private const int ContourSamples = 65;
@@ -204,7 +201,7 @@ internal sealed partial class WindowManagerModule
 
     // Session-only trail. Store keys, not draw callbacks, plugin rows or live window references.
     private readonly record struct Location(ToolPage Page, string? Header, int Tab, CenterTab Center,
-        bool Keys, string Query, bool Favorites, int HostGroup, string? HostFilter);
+        bool Keys, string Query, bool Favorites, int HostGroup, string? HostFilter, int Manual);
     private List<Location>? trail;
     private Dictionary<ToolPage, string>? selections;
     private string? Selected => selections?.GetValueOrDefault(page);
@@ -212,7 +209,7 @@ internal sealed partial class WindowManagerModule
     private void Remember()
     {
         var here = new Location(page, Selected, windowTab, centerTab,
-            InputSettingsPage.ShowingKeys, search, favorites, hostGroup, hostFilter);
+            InputSettingsPage.ShowingKeys, search, favorites, hostGroup, hostFilter, manualPage);
         trail ??= [];
         if (trail.Count > 0 && trail[^1] == here) return;
         if (trail.Count >= 24) trail.RemoveAt(0);
@@ -235,6 +232,7 @@ internal sealed partial class WindowManagerModule
         orderDrag.Reset();
         destination = null;
         page = last.Page;
+        manualPage = last.Manual;
         windowTab = last.Tab;
         favorites = last.Favorites;
         alternateSearch = !alternateSearch;
@@ -255,7 +253,7 @@ internal sealed partial class WindowManagerModule
         review = null;
         orderDrag.Reset();
         page = next;
-        if (next == ToolPage.Tutorial) TutorialGuide?.Restart();
+        if (next == ToolPage.Manual) manualPage = 0;
         alternateSearch = !alternateSearch;
         search = "";
         favorites = false;

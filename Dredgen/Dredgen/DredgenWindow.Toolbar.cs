@@ -113,7 +113,7 @@ internal sealed partial class DredgenWindow
             var menuWidth = Math.Min(Math.Max(9.6f * em, fullWidth), .57f * (right - left));
             ImGui.SetCursorScreenPos(new(left, mid - ImGui.GetFrameHeight() * .5f));
             ImGui.SetNextItemWidth(menuWidth);
-            var caption = view == View.Guide ? GuideTitle : view == View.Favorites ? "收藏" : view == View.Manual ? "使用说明" :
+            var caption = view == View.Favorites ? "收藏" : view == View.Manual ? "使用说明" :
                 Navigation[(int)MaintenancePanel.ActivePage].Name;
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .52f));
             try
@@ -122,13 +122,6 @@ internal sealed partial class DredgenWindow
                 {
                     try
                     {
-                        ImGui.PushStyleColor(ImGuiCol.Text, Accent);
-                        try
-                        {
-                            if (ImGui.Selectable(GuideTitle, view == View.Guide && !Listing)) OpenGuide();
-                        }
-                        finally { ImGui.PopStyleColor(); }
-                        ImGui.Separator();
                         foreach (var (page, _, number, title, _) in Navigation)
                         {
                             if (GroupStart(page) is { } group)

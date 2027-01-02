@@ -49,6 +49,15 @@ internal sealed class AutoGearsetPlan
         return true;
     }
 
+    internal bool Complete(uint[] actual, uint[] initial, int waitingFor)
+    {
+        if (waitingFor >= 0 || !actual.AsSpan().SequenceEqual(Target) || !actual.AsSpan().SequenceEqual(Expected))
+            return false;
+        for (int i = 0; i < Count; ++i)
+            if (actual[i] != initial[i] && Sources[i] < 0) return false;
+        return true;
+    }
+
     // Return the first slot still to equip. -1 means complete, -2 means a manual edit / stale plan.
     internal int Next(uint[] actual, uint[] registered)
     {

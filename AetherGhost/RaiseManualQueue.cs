@@ -57,10 +57,12 @@ internal sealed class RaiseManualQueue(IDalamudPluginInterface pi, IPluginLog lo
     private static TargetHarmonyPatch CreatePatch(Assembly a)
     {
         var action = a.GetType("BossMod.ActionID");
-        if (!BossModRotationBuild.IsReborn(a) || action?.GetField("Raw") is not { IsInitOnly: true, FieldType.Name: "UInt32" } ||
-            a.GetType("BossMod.ManualActionQueueTweak")?.GetMethod("Push") is not { ReturnType.Name: "Boolean" } method ||
-            method.GetParameters() is not [{ ParameterType: var first }, { ParameterType: var second }, _, _, _, _] ||
-            first != action || second != typeof(ulong))
+        if (!BossModRotationBuild.IsReborn(a) ||
+            action?.GetField("Raw") is not { IsStatic: false, IsInitOnly: true } packed || packed.FieldType != typeof(uint) ||
+            a.GetType("BossMod.ManualActionQueueTweak")?.GetMethod("Push", [
+                action, typeof(ulong), typeof(float), typeof(bool),
+                typeof(Func<(ulong, System.Numerics.Vector3?)>), typeof(Func<ulong>)]) is not { IsStatic: false } method ||
+            method.ReturnType != typeof(bool))
             throw new NotSupportedException("未核对的 BMR 手动动作入口。");
         return new(method, typeof(RaiseManualQueue).GetMethod(nameof(BeforePush), BindingFlags.NonPublic | BindingFlags.Static)!,
             "local.localtoolkit.bmr-raise-input");

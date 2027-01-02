@@ -7,7 +7,7 @@ internal sealed partial class WindowManagerModule
     // Extra destinations have no separate help article. Keep them out of the
     // manual and the persistent favorites registry. Never index a live plugin or a draft.
     internal sealed record SearchShortcut(int? Window = null, CenterTab? Center = null,
-        int? Group = null, string Filter = "", bool Appearance = false);
+        int? Group = null, string Filter = "", bool Appearance = false, int Manual = 0);
 
     private static class SearchIndex
     {
@@ -31,8 +31,15 @@ internal sealed partial class WindowManagerModule
             {
                 if (item is not { } page || rows.Any(row =>
                     row.Item1.Page == page && row.Item1.Topic.Title == MenuTitle(page))) continue;
-                Add(page, MenuTitle(page), "", page == ToolPage.Tutorial ? "新手 入门 初次使用 guide" : page == ToolPage.Manual ? "操作手册 指南 帮助" : "", new());
+                Add(page, MenuTitle(page), "", page == ToolPage.Manual ? "操作手册 指南 帮助" : "", new());
             }
+            for (int i = 0; i < Styling.GuideTabs.Titles.Length; i++)
+                Add(ToolPage.Manual, Styling.GuideTabs.Titles[i], "", i switch
+                {
+                    1 => "新手 入门 初次使用 guide",
+                    4 => "DR Daily Routines 兼容公告 订阅",
+                    _ => ""
+                }, new(Manual: i));
             Add(ToolPage.Maintenance, "AETHER GHOST 外观", "外观", "界面透明度 欢迎页 开屏 接管系统菜单", new(Appearance: true));
             for (var i = 0; i < WindowTabs.Length; i++)
                 Add(ToolPage.Windows, WindowTabs[i], "", i == 4 ? "窗口来源 屏幕外 离屏 复位 雷达 BMR 悬浮窗 特殊图层" : "", new(Window: i));
@@ -96,6 +103,11 @@ internal sealed partial class WindowManagerModule
             hostGroup = group;
             hostFilter = route.Filter;
         }
-        if (page is ToolPage.Manual or ToolPage.Tutorial) destination = null;
+        if (page == ToolPage.Manual)
+        {
+            destination = null;
+            manualPage = route.Manual;
+            if (manualPage == 1) TutorialGuide?.Restart();
+        }
     }
 }

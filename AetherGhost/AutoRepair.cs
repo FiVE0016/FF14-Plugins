@@ -299,7 +299,7 @@ internal sealed unsafe class AutoRepair : IDisposable
     private static string Node(AtkTextNode* text) =>
         text == null ? "" : new ReadOnlySeStringSpan(text->NodeText.AsSpan()).ToString().Trim();
 
-    private static bool Press(AtkUnitBase* unit, AtkComponentButton* button)
+    internal static bool Press(AtkUnitBase* unit, AtkComponentButton* button)
     {
         if (button == null || !button->IsEnabled || button->OwnerNode == null ||
             !button->OwnerNode->AtkResNode.IsVisible()) return false;

@@ -24,7 +24,7 @@ internal sealed class PvpRejectObserver(IDalamudPluginInterface pi, Action<PvpMa
         Dispose();
         foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (!Supports(a.GetName()) || !BossProvider.IsLoaded(pi, a) ||
+            if (!BossActionRejections.SupportsAssembly(a) || !BossProvider.IsLoaded(pi, a) ||
                 a.GetType("BossMod.Service")?.GetField("WindowSystem")?.GetValue(null) is not IWindowSystem windows)
                 continue;
             var radar = windows.Windows.FirstOrDefault(w => w.GetType() == a.GetType("BossMod.BossModuleMainWindow"));
@@ -36,7 +36,7 @@ internal sealed class PvpRejectObserver(IDalamudPluginInterface pi, Action<PvpMa
 
     private bool BindEvents(Assembly a, object world)
     {
-        if (!Supports(a.GetName()) || world.GetType() != a.GetType("BossMod.WorldState")) return false;
+        if (!BossActionRejections.SupportsAssembly(a) || world.GetType() != a.GetType("BossMod.WorldState")) return false;
         try
         {
             var client = world.GetType().GetField("Client")?.GetValue(world);
@@ -69,7 +69,7 @@ internal sealed class PvpRejectObserver(IDalamudPluginInterface pi, Action<PvpMa
         var type = source.GetType();
         var boss = type.Assembly;
         const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public;
-        if (!Supports(boss.GetName()) || !type.IsGenericType ||
+        if (!BossActionRejections.SupportsAssembly(boss) || !type.IsGenericType ||
             type.GetGenericTypeDefinition() != boss.GetType("BossMod.Event`3") ||
             type.GetGenericArguments() is not [var actor, var sequence, var index] ||
             actor != boss.GetType("BossMod.Actor") || actor.IsValueType ||

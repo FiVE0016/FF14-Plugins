@@ -26,7 +26,7 @@ internal sealed unsafe partial class PvpCombatModule
     private enum Feed
     {
         Candidate, Check, Pause, Move, Pursuit, Route, Problem, Attempt, Reply, Rest, Cleanse,
-        Track, Steering, Yield, Resume, RouteRequest, RouteActive, RouteEnd, Turn, DashTurn, DashRequest, DashReply, Count
+        Track, Steering, Yield, Resume, RouteRequest, RouteUpdate, RouteActive, RouteEnd, Turn, DashTurn, DashRequest, DashReply, Count
     }
     private readonly long[] journalNext = new long[(int)Feed.Count];
 
@@ -340,6 +340,19 @@ internal sealed unsafe partial class PvpCombatModule
 
     private void JournalRoute(PvpPursuitStep step)
     {
+        if (pvpGround is { JournalRetarget: not PathfinderResult.None } updated)
+        {
+            var result = updated.JournalRetarget;
+            updated.JournalRetarget = PathfinderResult.None;
+            JournalMotion(Feed.RouteUpdate, "更新追击目的地", "TanLuZhe，" + (result switch
+            {
+                PathfinderResult.Running => "已更新原行程",
+                PathfinderResult.Busy => "仍在等待更新",
+                PathfinderResult.Arrived => "已到原目的地，重新核对目标",
+                PathfinderResult.Failed => "未接受更新，重新选路",
+                _ => "原行程已让出"
+            }), 180);
+        }
         if (pvpGround is { JournalRequest.Length: > 0 } ground)
         {
             var provider = ground.JournalRequest;

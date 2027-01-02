@@ -123,7 +123,7 @@ internal sealed partial class FlagTravel
                 }
                 finally { ImGui.EndCombo(); }
             }
-            Hint("优先由探路者选路和控制坐骑、传送费。组队或不许付款时使用 SPARROW 和游戏交通。\nSPARROW 按跨区次数和目的地距离估算耗时。最低费用先找免费路线，必要时仍会花钱。\n不许付款只允许免费路线，包含零报价的普通大水晶。组队时不发起大水晶传送。");
+            Hint("优先使用 SPARROW。寻路失败或不可用时可改用探路者，由它选择坐骑和限制传送费。组队或不许付款时不调用探路者。\nSPARROW 按跨区次数和目的地距离估算耗时。最低费用先找免费路线，必要时仍会花钱。\n不许付款只允许免费路线，包含零报价的普通大水晶。组队时不发起大水晶传送。");
         }
         finally { ImGui.EndDisabled(); }
         if (saveIssue != null) ImGui.TextWrapped(saveIssue);

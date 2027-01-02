@@ -4,6 +4,12 @@ using System.Runtime.CompilerServices;
 // Exercise only the packaged CLR events with inert world/actor fixtures.
 internal static class BossRejectTests
 {
+    private sealed class UnverifiedReborn : Assembly
+    {
+        public override AssemblyName GetName() => new("BossModReborn") { Version = new(7, 5, 8, 40) };
+        public override Module ManifestModule => typeof(BossRejectTests).Module;
+    }
+
     private const BindingFlags Static = BindingFlags.NonPublic | BindingFlags.Static;
     private static Action<T> Receiver<T>(List<object> replies) => reply => replies.Add(reply!);
 
@@ -21,8 +27,12 @@ internal static class BossRejectTests
               !supports(new("BossMod") { Version = new(7, 5, 8, 37) }), "Reborn version checked separately");
         check(supports(new("BossModReborn") { Version = new(7, 5, 8, 39) }) &&
               !supports(new("BossModReborn") { Version = new(7, 5, 8, 38) }) &&
-              !supports(new("BossModReborn") { Version = new(7, 5, 8, 40) }) &&
-              !supports(new("BossMod") { Version = new(7, 5, 8, 39) }), "Reborn 39 and unknown releases");
+              supports(new("BossModReborn") { Version = new(7, 5, 8, 40) }) &&
+              !supports(new("BossModReborn") { Version = new(7, 5, 8, 41) }) &&
+              !supports(new("BossMod") { Version = new(7, 5, 8, 39) }), "Reborn 39, 40 and unknown releases");
+        var accepts = toolkit.GetType("LocalToolkit.BossActionRejections", true)!.GetMethod("SupportsAssembly", Static)!
+            .CreateDelegate<Func<Assembly, bool>>();
+        check(!accepts(new UnverifiedReborn()) && accepts(boss), "require the audited Reborn module ID, not just its version");
         check(supports(boss.GetName()), "run receiver tests on the installed build");
 
         var manager = B("BossModuleMainWindow").GetField("_mgr", BindingFlags.NonPublic | BindingFlags.Instance)!.FieldType;

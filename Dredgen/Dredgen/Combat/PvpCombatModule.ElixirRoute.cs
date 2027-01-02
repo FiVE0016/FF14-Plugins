@@ -13,21 +13,9 @@ namespace LocalToolkit;
 internal sealed unsafe partial class PvpCombatModule
 {
     private PvpGround? pvpGround;
-    private PvpGround GroundNavigation => pvpGround ??= new(pi, () => client.TerritoryType, DuelRouteAllowed);
-    private bool DuelRouteAllowed(Vector3 from, Vector3 to)
-    {
-        // Duty PvP needs a checked mesh path. Only a live outdoor duel with
-        // a verified direct approach can use the destination-only travel API.
-        if (!InDuel || condition[ConditionFlag.BoundByDuty] || condition[ConditionFlag.BoundByDuty56] ||
-            condition[ConditionFlag.BoundByDuty95] || !GroundLineClear(from, to)) return false;
-        var count = (int)MathF.Ceiling(Vector3.Distance(from, to) / 3);
-        for (var i = 1; i < count; ++i)
-        {
-            var sample = Vector3.Lerp(from, to, (float)i / count);
-            if (!TryPvpGround(sample, sample, 2, out var floor) || MathF.Abs(floor.Y - sample.Y) > 1) return false;
-        }
-        return true;
-    }
+    private PvpGround GroundNavigation => pvpGround ??= new(pi, () => client.TerritoryType,
+        () => condition[ConditionFlag.BoundByDuty] || condition[ConditionFlag.BoundByDuty56] ||
+            condition[ConditionFlag.BoundByDuty95]);
     private long elixirTypingUntil;
 
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
@@ -62,7 +50,12 @@ internal sealed unsafe partial class PvpCombatModule
     {
         var input = ReadPursuitInput(manager);
         if (input == PvpPursuitInput.Free && framework.IsInFrameworkUpdateThread && GroundNavigation.OtherTravel)
+        {
+            // Do not turn our own release into a second 700 ms interruption.
+            // Still defer all movement until the dispatch slot is actually free.
+            if (GroundNavigation.Releasing) return true;
             input = PvpPursuitInput.RouteInterrupted;
+        }
         var released = pursuitControl.ReleaseFor(input, Environment.TickCount64);
 #if JOURNAL
         JournalYield(pursuitControl.ReleasedFor);
@@ -121,27 +114,34 @@ internal sealed unsafe partial class PvpCombatModule
         }
     }
 
-    private sealed partial class PvpGround(IDalamudPluginInterface api, Func<uint> territory,
-        Func<Vector3, Vector3, bool> duelRoute)
+    private sealed partial class PvpGround(IDalamudPluginInterface api, Func<uint> territory, Func<bool> inDuty)
     {
         private readonly PathfinderMonitor monitor = new(api);
         private PathfinderTravel? trip;
-        private long retryPathfinder;
+        private PathfinderTravel? released;
+        internal bool Releasing => released?.Releasing == true;
+        private bool pathfinderFailed;
+        private long nextRetarget;
         private float distanceWalked;
         private Vector3 previousPosition;
-        internal bool Active => driver != null || trip?.Active == true;
+        internal bool Active => provider != null || trip?.Active == true;
         internal bool OtherTravel => trip?.Active != true && monitor.Busy;
+
+        internal void BeginPursuit()
+        {
+            pathfinderFailed = false;
+            retrySparrow = 0;
+        }
+
 #if JOURNAL
         // Drained once by JournalRoute, including on a failed call. A query
         // alone never sets this marker or establishes a movement source.
         internal string JournalRequest = "";
-        internal string JournalDriver => trip?.Active == true ? "TanLuZhe" : route == null ? "" : selected switch
-        {
-            NavigationEngine.Sparrow => "Sparrow", NavigationEngine.Navex => "Navex",
-            NavigationEngine.Vnav => "vnavmesh", NavigationEngine.Realm => "MTR", _ => ""
-        };
+        internal PathfinderResult JournalRetarget;
+        internal string JournalDriver => trip?.Active == true ? "TanLuZhe" : route == null ? "" : "Sparrow";
 #endif
         private readonly SparrowNavigation sparrow = new(api, pvp: true);
+        // Other installed engines still contribute occupancy and terrain samples.
         private readonly NavexNavigation navex = new(api);
         private readonly VnavNavigation vnav = new(api);
         private readonly RealmNavigation realm = new(api) { Territory = territory };
@@ -149,28 +149,16 @@ internal sealed unsafe partial class PvpCombatModule
         private readonly NavigationChannel nx = new(api.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID"));
         private readonly NavigationChannel vn = new(api.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning"));
         private readonly NavigationChannel mt = new(api.GetIpcSubscriber<bool>("MappingTheRealm.IsPathing"));
-        private NavigationEngine selected;
         private Assembly? provider;
-        private INavigationDriver? driver;
         private Task<IReadOnlyList<Vector3>>? query;
         private CancellationTokenSource? cancel;
         private List<Vector3>? route;
         private Task? movement;
         private Vector3 start, goal;
         private uint zone;
-        private long began, retrySparrow, retryNavex, retryVnav;
+        private long began, retrySparrow;
 
-        private readonly record struct Providers(Assembly? Sparrow, Assembly? Navex, Assembly? Vnav, Assembly? Realm)
-        {
-            internal Assembly? Get(NavigationEngine engine) => engine switch
-            {
-                NavigationEngine.Sparrow => Sparrow,
-                NavigationEngine.Navex => Navex,
-                NavigationEngine.Vnav => Vnav,
-                NavigationEngine.Realm => Realm,
-                _ => null,
-            };
-        }
+        private readonly record struct Providers(Assembly? Sparrow, Assembly? Navex, Assembly? Vnav, Assembly? Realm);
 
         // Resolve live endpoints each time. A stale or partially loaded provider
         // cannot be treated as an idle one when choosing a fallback.
@@ -211,49 +199,64 @@ internal sealed unsafe partial class PvpCombatModule
         }
 
         // Watch the submitted plan even while the rotation waits on animation lock.
-        // A lost/cancelled ticket is not a failed path calculation.
-        internal PvpPursuitStep Watch(Vector3 player)
+        // Only a failure reported for our own ticket permits fallback.
+        internal PvpPursuitStep Watch(Vector3 player, Vector3 destination, long now)
         {
+            if (zone != territory() || !float.IsFinite(Vector3.DistanceSquared(player, destination)))
+                return PvpPursuitStep.Interrupted;
             if (trip?.Active == true)
             {
-                var now = Environment.TickCount64;
-                if (zone != territory()) return PvpPursuitStep.Interrupted;
+                var receipt = trip.Poll();
+                if (receipt == PathfinderResult.Interrupted) return PvpPursuitStep.Interrupted;
                 distanceWalked += Vector3.Distance(player, previousPosition);
                 previousPosition = player;
-                if (!PvpPursuitRoute.WithinBudget(start, goal, player, distanceWalked) || now - began > 5000)
-                    return RetryGround(now);
-                var receipt = trip.Poll();
-                if (receipt == PathfinderResult.Running) return PvpPursuitStep.Active;
-                if (receipt == PathfinderResult.Interrupted) return PvpPursuitStep.Interrupted;
-                return Vector3.DistanceSquared(player, goal) <= 4 ? PvpPursuitStep.Finished : RetryGround(now);
+                if (Vector3.DistanceSquared(player, destination) <= .8f * .8f) return PvpPursuitStep.Finished;
+                if (inDuty() || now - began > 5000 ||
+                    !PvpPursuitRoute.WithinBudget(start, destination, player, distanceWalked))
+                    return RetryGround();
+                if (receipt == PathfinderResult.Running && PvpPursuitRoute.RetargetDue(goal, destination, now, nextRetarget))
+                {
+                    if (!TryRead(out var state, out _) || state.Sparrow.Yield || state.Realm.Yield ||
+                        state.Vnav.Yield || state.Navex.Yield) return PvpPursuitStep.Interrupted;
+                    nextRetarget = now + 200;
+                    receipt = trip.TryRetarget(zone, destination);
+#if JOURNAL
+                    JournalRetarget = receipt;
+#endif
+                    // Keep the original timer and distance budget for this cast.
+                    if (receipt == PathfinderResult.Running) goal = destination;
+                }
+                if (receipt is PathfinderResult.Running or PathfinderResult.Busy) return PvpPursuitStep.Active;
+                if (receipt is PathfinderResult.Interrupted or PathfinderResult.None) return PvpPursuitStep.Interrupted;
+                if (Vector3.DistanceSquared(player, destination) <= 4) return PvpPursuitStep.Finished;
+                // Arrival at an obsolete point is not a route failure.
+                if (receipt == PathfinderResult.Arrived && Vector3.DistanceSquared(destination, goal) > 1)
+                    return PvpPursuitStep.NextSegment;
+                return RetryGround();
             }
-            if (driver == null || provider == null || zone != territory() || query is { IsCanceled: true } || monitor.Busy)
+            if (provider == null || query is { IsCanceled: true } || monitor.Busy)
                 return PvpPursuitStep.Interrupted;
-            if (route == null) return PvpPursuitStep.Active;
+            var shifted = Vector3.DistanceSquared(destination, goal) > 1;
+            if (route == null) return shifted ? PvpPursuitStep.NextSegment : PvpPursuitStep.Active;
             if (movement is not { IsFaulted: false, IsCanceled: false }) return PvpPursuitStep.Interrupted;
-            if (driver.Owns(provider, route)) return PvpPursuitStep.Active;
-            if (selected == NavigationEngine.Sparrow && sparrow.Arrived(provider, route) ||
-                selected == NavigationEngine.Navex && navex.Arrived(provider, route)) return PvpPursuitStep.Finished;
-            // Only MTR clips a validated path. Require actual arrival on that prefix.
-            if (selected == NavigationEngine.Realm && movement.IsCompletedSuccessfully &&
-                Vector3.DistanceSquared(player, route[^1]) <= 1 && Vector3.DistanceSquared(player, goal) > 4)
-                return PvpPursuitStep.NextSegment;
+            if (sparrow.Owns(provider, route)) return shifted ? PvpPursuitStep.NextSegment : PvpPursuitStep.Active;
+            if (sparrow.Arrived(provider, route)) return shifted ? PvpPursuitStep.NextSegment : PvpPursuitStep.Finished;
+            if (sparrow.Failed(provider, route)) return shifted ? PvpPursuitStep.NextSegment : Decline(now);
             return PvpPursuitStep.Interrupted;
         }
 
         internal PvpPursuitStep Tick(Vector3 player, Vector3 destination, long now)
         {
-            if (trip?.Active == true)
-                return Vector3.DistanceSquared(destination, goal) > 1 ? PvpPursuitStep.Interrupted : Watch(player);
+            if (trip?.Active == true) return Watch(player, destination, now);
             if (!PvpPursuitRoute.WithinReach(player, destination) || territory() == 0 ||
                 !TryRead(out var state, out var providers))
-                return driver == null ? PvpPursuitStep.Waiting : PvpPursuitStep.Interrupted;
-            if (driver == null)
+                return provider == null ? PvpPursuitStep.Waiting : PvpPursuitStep.Interrupted;
+            if (provider == null)
             {
-                if (!state.Yield && state.Pathfinder.CanRoute && now >= retryPathfinder &&
-                    duelRoute(player, destination))
+                var choice = PvpPursuitRoute.Select(state, inDuty(), pathfinderFailed, now < retrySparrow);
+                if (choice == PvpPursuitProvider.Pathfinder)
                 {
-                    trip = new(api);
+                    trip ??= new(api);
 #if JOURNAL
                     JournalRequest = "TanLuZhe";
 #endif
@@ -265,43 +268,39 @@ internal sealed unsafe partial class PvpCombatModule
                         goal = destination;
                         distanceWalked = 0;
                         began = now;
+                        nextRetarget = now + 200;
                         return PvpPursuitStep.Active;
                     }
                     if (submission is PathfinderResult.Busy or PathfinderResult.Interrupted) return PvpPursuitStep.Waiting;
-                    return RetryGround(now);
+                    return RetryGround();
                 }
-                selected = state.SelectFor(NavigationScene.Combat, excludeNavex: now < retryNavex,
-                    excludeVnav: now < retryVnav, excludeSparrow: now < retrySparrow);
-                provider = providers.Get(selected);
-                if (provider == null) return PvpPursuitStep.Waiting;
-                driver = selected switch
-                {
-                    NavigationEngine.Sparrow => sparrow,
-                    NavigationEngine.Navex => navex,
-                    NavigationEngine.Vnav => vnav,
-                    NavigationEngine.Realm => realm,
-                    _ => null,
-                };
-                if (driver == null) return PvpPursuitStep.Waiting;
+                if (choice != PvpPursuitProvider.Sparrow || providers.Sparrow == null) return PvpPursuitStep.Waiting;
+                provider = providers.Sparrow;
                 zone = territory();
                 start = player;
                 goal = destination;
                 began = now;
                 cancel = new();
-                try { query = driver.Calculate(provider, start, goal, cancel.Token); }
+                try { query = sparrow.Calculate(provider, start, goal, cancel.Token); }
                 catch (NavigationDeclined) { return Decline(now); }
                 Observe(query);
                 return PvpPursuitStep.Active;
             }
 
-            if (provider == null || provider != providers.Get(selected) || zone != territory() ||
-                Vector3.DistanceSquared(goal, destination) > 1 || now - began > 5000) return PvpPursuitStep.Interrupted;
+            if (provider != providers.Sparrow || zone != territory() || now - began > 5000) return PvpPursuitStep.Interrupted;
+            const NavigationEngine selected = NavigationEngine.Sparrow;
             if (route != null)
-                return state.CanContinue(selected, false, driver.Owns(provider, route)) ?
-                    PvpPursuitStep.Active : PvpPursuitStep.Interrupted;
+            {
+                // An idle provider may have completed the ticket between scans.
+                // Read its result before classifying the loss of control.
+                if (state.Yield && !state.CanContinue(selected, false, sparrow.Owns(provider, route)))
+                    return PvpPursuitStep.Interrupted;
+                return Watch(player, destination, now);
+            }
 
             if (query == null || Vector3.DistanceSquared(start, player) > 1 ||
                 !state.CanContinue(selected, true, false) || query.IsCanceled) return PvpPursuitStep.Interrupted;
+            if (Vector3.DistanceSquared(goal, destination) > 1) return PvpPursuitStep.NextSegment;
             var result = PvpPursuitControl.Query(query, now - began);
             if (result != PvpPursuitStep.Active)
                 return result == PvpPursuitStep.Declined ? Decline(now) : result;
@@ -310,21 +309,19 @@ internal sealed unsafe partial class PvpCombatModule
             var points = query.Result;
             if (!PvpPursuitRoute.Valid(start, goal, points)) return Decline(now);
             route = [.. points];
-            // MTR verifies continuous ground on at most ten metres at a time.
-            if (selected == NavigationEngine.Realm) FirstSegment(route);
 #if JOURNAL
             JournalRequest = JournalDriver;
 #endif
-            movement = driver.Move(provider, route);
+            try { movement = sparrow.Move(provider, route); }
+            catch (NavigationDeclined) { return Decline(now); }
             Observe(movement);
-            return Watch(player);
+            return Watch(player, destination, now);
         }
 
-        // Only a failed calculation permits a short fallback. The next scan must
-        // still prove every provider idle before a new query can start.
-        private PvpPursuitStep RetryGround(long now)
+        // Recheck all providers before starting another query after a failed trip.
+        private PvpPursuitStep RetryGround()
         {
-            retryPathfinder = now + 5500;
+            pathfinderFailed = true;
             // Revalidate this cast on the next scan. Never send a second
             // mover on the same frame as a failure or Stop.
             return PvpPursuitStep.NextSegment;
@@ -332,29 +329,8 @@ internal sealed unsafe partial class PvpCombatModule
 
         private PvpPursuitStep Decline(long now)
         {
-            if (selected == NavigationEngine.Sparrow) retrySparrow = now + 1800;
-            if (selected == NavigationEngine.Navex) retryNavex = now + 1800;
-            if (selected == NavigationEngine.Vnav) retryVnav = now + 1800;
+            retrySparrow = now + 1800;
             return PvpPursuitStep.Declined;
-        }
-
-        // This fallback only supports short, continuous stretches of ground.
-        private void FirstSegment(List<Vector3> points)
-        {
-            var previous = start;
-            var left = 10f;
-            for (var i = 0; i < points.Count; i++)
-            {
-                var distance = Vector3.Distance(previous, points[i]);
-                if (distance >= left)
-                {
-                    points[i] = Vector3.Lerp(previous, points[i], left / distance);
-                    points.RemoveRange(i + 1, points.Count - i - 1);
-                    return;
-                }
-                left -= distance;
-                previous = points[i];
-            }
         }
 
         private static void Observe(Task task) =>
@@ -363,16 +339,17 @@ internal sealed unsafe partial class PvpCombatModule
 
         internal void Release()
         {
-            trip?.Dispose();
-            trip = null;
-            if (driver == null) return;
+            if (trip != null)
+            {
+                trip.Dispose();
+                released = trip;
+                trip = null;
+            }
+            if (provider == null) return;
             try
             {
-                // Release can cancel Navex's pending query as well as stop the
-                // exact submitted plan. Never call a provider-wide stop command.
-                if (selected == NavigationEngine.Navex) navex.Abandon(provider);
-                else if (route != null && provider != null && api.GetPlugin(provider) is { IsLoaded: true })
-                    driver.Stop(provider, route); // Rechecks active plan or caller identity.
+                if (route != null && api.GetPlugin(provider) is { IsLoaded: true })
+                    sparrow.Stop(provider, route); // Rechecks the submitted ticket.
                 else if (query is { IsCompleted: false }) cancel?.Cancel();
             }
             finally
@@ -382,9 +359,7 @@ internal sealed unsafe partial class PvpCombatModule
                 query = null;
                 movement = null;
                 route = null;
-                driver = null;
                 provider = null;
-                selected = NavigationEngine.None;
             }
         }
     }

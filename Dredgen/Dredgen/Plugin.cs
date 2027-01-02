@@ -87,7 +87,7 @@ public sealed partial class Plugin : IDisposable
             registered = commands.AddHandler(Command, new CommandInfo(OnCommand)
             {
                 AllowedInMacros = true,
-                HelpMessage = "打开 DREDGEN。guide 新手教程，stop 停止战斗自动化，start 开启自动循环，hotbar 打开热键栏，keys 设置快捷键，mouse 关闭鼠标穿透，help 使用说明，combo 一键连招，mode 执行模式，map 全局地图，area 展开或收起水晶冲突大地图，mapButton 地图热键，mapToggle 切换地图，original 本区域暂用原版，tactical 恢复接管，quick 战斗小窗，radar 战术地图，sound 提示音，dash 自动位移，lb on/off/status 自动极限技，export 单场匿名导出，stats 统计，memory 内存诊断。旧宏 /ltpvp 继续可用。",
+                HelpMessage = "打开 DREDGEN。help 使用说明，guide 使用说明中的新手教程，stop 停止战斗自动化，start 开启自动循环，hotbar 打开热键栏，keys 设置快捷键，mouse 关闭鼠标穿透，combo 一键连招，mode 执行模式，map 全局地图，area 展开或收起水晶冲突大地图，mapButton 地图热键，mapToggle 切换地图，original 本区域暂用原版，tactical 恢复接管，quick 战斗小窗，radar 战术地图，sound 提示音，dash 自动位移，lb on/off/status 自动极限技，export 单场匿名导出，stats 统计，memory 内存诊断。旧宏 /ltpvp 继续可用。",
             });
             if (!registered) throw new InvalidOperationException("命令 /dredgen 已占用。");
             pi.UiBuilder.Draw += window.Draw;

@@ -4,7 +4,7 @@ namespace LocalToolkit;
 
 internal sealed partial class NavigationManager
 {
-    private static readonly string[] Modes = ["自动 · 优先 SPARROW", "仅 MappingTheRealm", "仅 vnavmesh"];
+    private static readonly string[] Modes = ["自动 · 校验地面路径", "仅 MappingTheRealm", "仅 vnavmesh"];
     private string? saveError;
 
     private static string Describe(NavigationStatus value)
@@ -28,14 +28,14 @@ internal sealed partial class NavigationManager
     {
         Volatile.Write(ref panelUntil, Environment.TickCount64 + 600);
         var snapshot = Snapshot;
-        Row("探路者", snapshot.Pathfinder);
         Row("SPARROW", snapshot.Sparrow);
+        Row("探路者", snapshot.Pathfinder);
         Row("Navex", snapshot.Navex);
         Row("vnavmesh", snapshot.Vnav);
         Row("MappingTheRealm", snapshot.Realm);
 
         ImGui.Separator();
-        ImGui.TextWrapped("旗标、跨服与住宅优先使用探路者。行程失败后改用 SPARROW 和游戏交通。战斗接近使用可核对路径的引擎。");
+        ImGui.TextWrapped("旗标、跨服、住宅、旅馆和军团行程优先使用 SPARROW 和游戏交通。寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。视线受阻时需要先核对地面路径，只走必要的距离。");
         if (Flag is { } flag)
         {
             flag.DrawSettings();
@@ -76,7 +76,7 @@ internal sealed partial class NavigationManager
             snapshot.Yield ? "其他导航占用、暂停或状态未知，工具箱暂不发起移动。" :
             snapshot.SelectFor(NavigationScene.Combat, Mode) switch
             {
-                NavigationEngine.Sparrow => "自动接近首选 SPARROW。",
+                NavigationEngine.Sparrow => "自动接近优先由 SPARROW 校验地面路线。",
                 NavigationEngine.Navex => "自动接近可使用 Navex。",
                 NavigationEngine.Realm => "自动接近可使用 MappingTheRealm。",
                 NavigationEngine.Vnav when Mode == NavigationMode.PreferRealm => "Navex 暂不可用，本次可回退到 vnavmesh。",

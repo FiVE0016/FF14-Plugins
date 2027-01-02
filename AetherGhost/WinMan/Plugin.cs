@@ -28,7 +28,8 @@ internal sealed partial class WindowManagerModule
     private readonly Action? drawTranslations;
     private bool open = true;
     private bool focusRequested;
-    private bool cornerAppearanceDirty;
+    private bool layoutEditDirty;
+    private bool layoutEditActive;
     private string filter = string.Empty;
     private string? error;
     private string? commandNotice;
@@ -42,7 +43,7 @@ internal sealed partial class WindowManagerModule
         Action? drawTranslations = null, ToolboxPreferences? preferences = null,
         DredgenBridge? dredgen = null, ITextureProvider? textures = null, NavigationManager? navigation = null,
         OverviewStatus? overviewStatus = null, OverviewActions? overviewActions = null,
-        IGamepadState? gamepad = null)
+        IGamepadState? gamepad = null, IGameGui? gameGui = null)
     {
         pi = pluginInterface;
         commands = commandManager;
@@ -78,6 +79,7 @@ internal sealed partial class WindowManagerModule
             {
                 IsUnloading = () => framework.IsFrameworkUnloading, Transparency = () => CurrentTransparency, Appearance = BeginUiAppearance,
                 MouseClickThrough = () => preferences?.Current.MouseClickThrough == true,
+                GameGui = gameGui,
             }; }
         catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("多屏窗口管理未启用，{Error}", error); }
         // 启动闸门：只有「插件加载时游戏还没登录」（正常启动游戏）才启用「等齐再一起显示」。
@@ -104,7 +106,7 @@ internal sealed partial class WindowManagerModule
         // 退出时即使还在跑渲染回调，也不要覆盖已保存的配置和上一份备份。
         if (framework.IsFrameworkUnloading) return;
         configStore.Save(config);
-        cornerAppearanceDirty = false;
+        layoutEditDirty = false;
     }
     private void Show()
     {
@@ -142,7 +144,13 @@ internal sealed partial class WindowManagerModule
         var argument = arguments.Trim().ToLowerInvariant();
         if (argument is "guide" or "新手教程")
         {
-            Navigate(ToolPage.Tutorial);
+            OpenGuide();
+            Show();
+            return;
+        }
+        if (argument is "help" or "manual" or "使用说明")
+        {
+            Navigate(ToolPage.Manual);
             Show();
             return;
         }
@@ -254,20 +262,15 @@ internal sealed partial class WindowManagerModule
     private void Draw()
     {
         if (disposed || framework.IsFrameworkUnloading) return;
-        // Preview on every drag frame, write the layout only once on release.
-        if (cornerAppearanceDirty && !ImGui.IsMouseDown(ImGuiMouseButton.Left)) Save();
+        // Text entry (including Ctrl+click on a slider) can stay active without a held mouse button.
+        layoutEditActive = false;
         try { manager?.Initialize(); }
         catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("窗口管理初始化失败，{Error}", error); manager?.Dispose(); }
         if (manager?.MouseFrame == ImGui.GetFrameCount()) WindowMouse.Inhibit();
-        if (TutorialGuide?.TryAutoOpen() == true)
-        {
-            welcomePending = false;
-            Navigate(ToolPage.Tutorial);
-            open = focusRequested = true;
-        }
-        else if (TutorialGuide?.AwaitingTurn == true && !focusRequested) return;
+        UpdateTutorial();
         if (!open)
         {
+            FinishLayoutEdits();
             LeaveTutorial();
             return;
         }
@@ -280,7 +283,19 @@ internal sealed partial class WindowManagerModule
             if (open) DrawSettings();
             if (!open) LeaveTutorial();
         }
-        finally { ToolboxUi.Favorite = null; ToolboxUi.OpenTopic = null; ToolboxUi.Jump = null; }
+        finally
+        {
+            ToolboxUi.Favorite = null;
+            ToolboxUi.OpenTopic = null;
+            ToolboxUi.Jump = null;
+            FinishLayoutEdits();
+        }
+    }
+
+    // Preview from the live layout. A page switch can skip the editor's deactivation frame.
+    private void FinishLayoutEdits()
+    {
+        if (layoutEditDirty && (!layoutEditActive || !open)) Save();
     }
 
     private void DrawGroups()
@@ -296,7 +311,8 @@ internal sealed partial class WindowManagerModule
                 ImGui.Separator();
                 var title = group.Title;
                 ImGui.SetNextItemWidth(220);
-                if (ImGui.InputText("组合名称", ref title, 80)) { group.Title = title; Save(); }
+                if (ImGui.InputText("组合名称", ref title, 80)) { group.Title = title; layoutEditDirty = true; }
+                layoutEditActive |= ImGui.IsItemActive();
                 ToolboxHelp.Inline(WindowHelpTopics.GroupName);
                 ImGui.TextUnformatted($"{group.Members.Count} 个窗口 · {(group.Collapsed ? "已折叠" : "已展开")}");
                 var corner = config.HideToCorner && group.WindowMode != GroupWindowMode.Normal;
@@ -475,6 +491,16 @@ internal sealed partial class WindowManagerModule
     private void DrawBehaviorColumn()
     {
         DrawMousePreference(false);
+        if (preferences != null)
+        {
+            ImGui.Separator();
+            var enabled = preferences.Current.OptimizeDutyFinder;
+            if (ToolboxUi.Toggle("任务界面优化", ref enabled))
+                StoreAppearance(c => c.OptimizeDutyFinder = enabled);
+            ToolboxHelp.Inline(WindowHelpTopics.DutyFinder);
+            ImGui.TextWrapped("任务搜索器黄条常驻设置图标，灰色为关闭。点击任务名称直接报名该项。需要多选时请关闭此项。");
+            ImGui.Separator();
+        }
         var changed = false;
         var shift = config.ShiftToDock;
         if (ToolboxUi.Toggle("按住指定键才触发停靠", ref shift)) { config.ShiftToDock = shift; changed = true; }
@@ -552,11 +578,22 @@ internal sealed partial class WindowManagerModule
         ToolboxHelp.Inline(WindowHelpTopics.SnapEdges);
         if (snap)
         {
-            var distance = config.SnapDistance;
-            if (ImGui.SliderFloat("贴边范围", ref distance, 0, 40, "%.0f 像素")) { config.SnapDistance = distance; changed = true; }
+            DrawSnapDistance();
             ToolboxHelp.Inline(WindowHelpTopics.SnapRange);
         }
         if (changed) Save();
+    }
+
+    private void DrawSnapDistance()
+    {
+        var distance = config.SnapDistance;
+        if (ImGui.SliderFloat("贴边范围", ref distance, 0, 40, "%.0f 像素", ImGuiSliderFlags.AlwaysClamp) &&
+            float.IsFinite(distance))
+        {
+            config.SnapDistance = distance;
+            layoutEditDirty = true;
+        }
+        layoutEditActive |= ImGui.IsItemActive();
     }
 
     private void DrawCornerAppearance()
@@ -566,8 +603,9 @@ internal sealed partial class WindowManagerModule
         if (ImGui.ColorEdit3("三角形颜色", ref rgb, ImGuiColorEditFlags.NoInputs))
         {
             config.CornerButtonColor = ImGui.ColorConvertFloat4ToU32(new(rgb, 1));
-            cornerAppearanceDirty = true;
+            layoutEditDirty = true;
         }
+        layoutEditActive |= ImGui.IsItemActive();
         var transparency = config.CornerButtonTransparency;
         ImGui.TextUnformatted("三角形透明度");
         ToolboxHelp.SameLineIfFits(ImGui.GetFontSize() * 8);
@@ -575,14 +613,15 @@ internal sealed partial class WindowManagerModule
         if (ImGui.SliderInt("##cornerTransparency", ref transparency, 0, 100, "%d%%", ImGuiSliderFlags.AlwaysClamp))
         {
             config.CornerButtonTransparency = transparency;
-            cornerAppearanceDirty = true;
+            layoutEditDirty = true;
         }
+        layoutEditActive |= ImGui.IsItemActive();
         ImGui.TextWrapped("0% 为实色，100% 时移入角落才会显示。");
         if (ImGui.Button("恢复三角形默认外观"))
         {
             config.CornerButtonColor = Configuration.DefaultCornerButtonColor;
             config.CornerButtonTransparency = Configuration.DefaultCornerButtonTransparency;
-            cornerAppearanceDirty = true;
+            layoutEditDirty = true;
         }
         ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize("预览").X + ImGui.GetStyle().ItemSpacing.X + 40);
         ImGui.AlignTextToFramePadding();
@@ -739,7 +778,7 @@ internal sealed partial class WindowManagerModule
     public void Dispose()
     {
         if (disposed) return;
-        if (cornerAppearanceDirty) Save();
+        if (layoutEditDirty) Save();
         disposed = true;
         overlap?.Dispose();
         menuRoute?.Dispose();

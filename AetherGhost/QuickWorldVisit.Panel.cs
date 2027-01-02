@@ -106,8 +106,8 @@ internal sealed partial class QuickWorldVisit
     private void DrawInns()
     {
         if (navigation.VisitNotice(panel: true) is { } notice) ImGui.TextWrapped(notice);
-        ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，优先由探路者带到前台，AETHER GHOST 自动办理入住。");
-        ImGui.TextWrapped("旅馆本身免费，途中可能产生交通费。组队、不许付款或探路者不可用时，沿用旗标坐骑和费用策略。");
+        ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，优先由 SPARROW 带到前台，AETHER GHOST 自动办理入住。");
+        ImGui.TextWrapped("旅馆本身免费，途中可能产生交通费。SPARROW 寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。");
         var id = prefs.Current.TravelInn;
         var preferred = Inns.FirstOrDefault(r => r.Id == id);
         ImGui.SetNextItemWidth(MathF.Min(ImGui.GetContentRegionAvail().X, ImGui.GetFontSize() * 24));
@@ -282,7 +282,7 @@ internal sealed partial class QuickWorldVisit
             }
             finally { ImGui.EndCombo(); }
         }
-        ImGui.TextWrapped("优先使用探路者，由它选路并限制传送费。组队、不许付款或探路者不可用时，按所选主城和旗标费用设置出发，使用游戏原生选服界面。");
+        ImGui.TextWrapped("优先由 SPARROW 按所选主城和旗标费用设置前往大水晶，使用游戏原生选服界面。寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。");
         var detailed = prefs.Current.WorldVisitDiagnostics;
         if (ImGui.Checkbox("记录跨服诊断", ref detailed)) Save(c => c.WorldVisitDiagnostics = detailed);
         if (registered && ImGui.CollapsingHeader("拖到热键栏 · 回原服和收藏服务器"))

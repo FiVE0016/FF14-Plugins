@@ -11,9 +11,11 @@ internal sealed partial class BossPositionalGoal
 {
     private readonly Binding binding;
     private readonly FieldInfo goals, movement, interact, special, recommended, gaze, jump, knockbacks;
-    private readonly FieldInfo forbidMovement, modules, presetName, saved, temporary;
+    private readonly FieldInfo forbidMovement;
+    private readonly FieldInfo? modules, presetName, saved, temporary;
     private readonly FieldInfo? ai, enabled, presets, clearTarget;
-    private readonly PropertyInfo omnidirectional, dummy, moduleType;
+    private readonly PropertyInfo omnidirectional, dummy;
+    private readonly PropertyInfo? moduleType;
     private readonly PropertyInfo? disabled;
     private readonly RebornMovement? reborn;
     private readonly MethodInfo single, add;
@@ -30,8 +32,6 @@ internal sealed partial class BossPositionalGoal
         var manager = b.Update.DeclaringType!;
         var goal = b.Reborn ? typeof(Func<,>).MakeGenericType(Type("WPos"), typeof(float)) : assembly.GetType("BossMod.GoalFn") ??
             typeof(Func<,>).MakeGenericType(Type("WVec"), typeof(System.Numerics.Vector<float>));
-        var preset = Type("Autorotation.Preset");
-        var settings = Type("Autorotation.Preset+ModuleSettings");
         var config = Type("AI.AIConfig");
         FieldInfo Field(Type type, string name) => type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic |
             BindingFlags.Instance) ?? throw new MissingFieldException(type.Name, name);
@@ -71,6 +71,9 @@ internal sealed partial class BossPositionalGoal
             enabled = Field(config, "Enabled");
             presets = Field(manager, "Presets");
         }
+        if (reborn?.UsesModules == true) return;
+        var preset = Type("Autorotation.Preset");
+        var settings = Type("Autorotation.Preset+ModuleSettings");
         modules = Field(preset, "Modules");
         presetName = Field(preset, "Name");
         moduleType = settings.GetProperty("Type")!;
@@ -88,15 +91,15 @@ internal sealed partial class BossPositionalGoal
 
         bool HasPosition(object preset)
         {
-            foreach (var m in (IEnumerable)modules.GetValue(preset)!)
+            foreach (var m in (IEnumerable)modules!.GetValue(preset)!)
             {
-                var name = (moduleType.GetValue(m) as Type)?.FullName;
+                var name = (moduleType!.GetValue(m) as Type)?.FullName;
                 if (name != "BossMod.Autorotation.MiscAI.GoToPositional" &&
                     (reborn == null || name != "BossMod.Autorotation.MiscAI.StayCloseToTarget")) continue;
                 // BMR's shipped Movement Only preset uses both empty tracks. The default
                 // positional is Any and the default distance is a low-weight range preference.
-                if ((reborn == null && (!duty || presetName.GetValue(preset) is not "AutoDuty Passive")) ||
-                    saved.GetValue(m) is not ICollection { Count: 0 } || temporary.GetValue(m) is not ICollection { Count: 0 })
+                if ((reborn == null && (!duty || presetName!.GetValue(preset) is not "AutoDuty Passive")) ||
+                    saved!.GetValue(m) is not ICollection { Count: 0 } || temporary!.GetValue(m) is not ICollection { Count: 0 })
                     return true;
             }
             return false;

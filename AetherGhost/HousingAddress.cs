@@ -20,11 +20,21 @@ internal readonly record struct HousingDistrict(uint Zone, uint CityZone, uint H
 internal readonly record struct HousingAddress(VisitWorld World, HousingDistrict District, int Ward, int Plot)
 {
     internal int Division => Plot <= 30 ? 1 : 2;
+    internal string HistoryKey => FormattableString.Invariant($"{World.Id}/{District.Zone}/{Ward}/{Plot}");
     internal string Label => $"{World.Name} · {District.Name} {Ward} 区 {Plot} 号";
     internal bool Valid => World.Id != 0 && HousingDistrict.All.Contains(District) &&
         Ward is >= 1 and <= 30 && Plot is >= 1 and <= 60;
     internal bool InWard(uint world, uint zone, int ward) =>
         Valid && world == World.Id && zone == District.Zone && ward == Ward;
+
+    internal static HousingAddress FromKey(string? key, VisitWorld[] worlds)
+    {
+        if (key?.Split('/') is not [var server, var zone, var ward, var plot] ||
+            !uint.TryParse(server, out var worldId) || !uint.TryParse(zone, out var zoneId) ||
+            !int.TryParse(ward, out var w) || !int.TryParse(plot, out var p)) return default;
+        return new(worlds.FirstOrDefault(x => x.Id == worldId),
+            HousingDistrict.All.FirstOrDefault(x => x.Zone == zoneId), w, p);
+    }
 
     internal static HousingAddress Parse(VisitWorld[] worlds, uint home, string text)
     {
@@ -41,4 +51,30 @@ internal readonly record struct HousingAddress(VisitWorld World, HousingDistrict
         return new(WorldVisitCatalog.Resolve(worlds, parts[0], home), district,
             Number(parts[^2], '区'), Number(parts[^1], '号'));
     }
+}
+
+// Only accepted requests are recorded. Resolve stable IDs against today's world and housing catalogs.
+internal static class HousingHistory
+{
+    internal const int DefaultLimit = 10;
+
+    internal static HousingAddress[] Read(Dictionary<ulong, string[]>? saved, ulong owner, VisitWorld[] worlds,
+        int limit = DefaultLimit)
+    {
+        if (owner == 0 || saved?.GetValueOrDefault(owner) is not { Length: > 0 } entries) return [];
+        limit = Math.Max(1, limit);
+        var result = new List<HousingAddress>(Math.Min(entries.Length, limit));
+        var seen = new HashSet<HousingAddress>();
+        foreach (var entry in entries)
+        {
+            var address = HousingAddress.FromKey(entry, worlds);
+            if (!address.Valid || !seen.Add(address)) continue;
+            result.Add(address);
+            if (result.Count == limit) break;
+        }
+        return result.ToArray();
+    }
+
+    internal static string[] Prepend(HousingAddress[] previous, HousingAddress address, int limit = DefaultLimit) =>
+        previous.Prepend(address).Distinct().Take(Math.Max(1, limit)).Select(x => x.HistoryKey).ToArray();
 }

@@ -120,7 +120,9 @@ internal sealed class BossLoginFollow(IDalamudPluginInterface pi, ICommandManage
             Status = "等待 BMR 自动移动就绪。";
             return;
         }
-        if (!PluginCompatibility.MatchesMethods(assembly, type.GetMethod("SwitchToFollow", [typeof(int)])!) ||
+        // /bmrai on still reads the saved FollowSlot, even when an AI hotkey is held.
+        if (!BossProvider.IsRebornBuild(assembly) ||
+            !PluginCompatibility.MatchesMethods(assembly, type.GetMethod("SwitchToFollow", [typeof(int)])!) ||
             type.GetField("MasterSlot")?.GetValue(ai) is not int slot || type.GetField("Beh") is not { } behaviour ||
             type.GetField("_config", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null) is not { } config ||
             config.GetType().GetField("FollowSlot")?.GetValue(config) is not int selected)

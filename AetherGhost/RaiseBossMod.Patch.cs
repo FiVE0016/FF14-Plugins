@@ -53,18 +53,7 @@ internal static class BossModRotationBuild
 
     // Reborn integrates the planner into its main DLL. Its ActionManagerEx is
     // compatible with the queue guard, but it has no separate xan rotation DLL.
-    internal static bool IsReborn(Assembly main)
-    {
-        if (main.IsDynamic || main.GetName() is not { Name: "BossModReborn",
-                Version: { Major: 7, Minor: 5, Build: 8, Revision: var revision } }) return false;
-        var id = main.ManifestModule.ModuleVersionId;
-        return revision switch
-        {
-            37 => id == new Guid("ed61530f-2b02-4944-86b9-4ae8f60d0a81"),
-            39 => id == new Guid("8adb4d55-1731-4318-815f-ee8b52974067"),
-            _ => false,
-        };
-    }
+    internal static bool IsReborn(Assembly main) => BossProvider.IsRebornBuild(main);
 
     internal static bool SupportsMain(Assembly main) => IsReborn(main) || RotationModule(main) != Guid.Empty;
 

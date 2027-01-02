@@ -47,6 +47,7 @@ internal static class WindowInspection
             "###Dredgen.MapSwitch" => ("地图切换交互层", "DREDGEN"),
             "###LocalToolkit.Pvp.RadarDrag" => ("战术雷达拖动层", "DREDGEN"),
             "###LocalToolkit.Pvp.Quick" => ("战斗小窗", "DREDGEN"),
+            "###Wayfinder.Records" => ("执行记录", "WAYFINDER"),
             "###DalamudActCompatOverlayEditShield" => ("悬浮窗编辑遮罩", "DACT"),
             _ when key.StartsWith("##DACTHunt-", StringComparison.Ordinal) => ("狩猎提示", "DACT"),
             _ when key.StartsWith("###LocalToolkit.WinMan.Expand.", StringComparison.Ordinal) => ("组合展开按钮", "AETHER GHOST"),

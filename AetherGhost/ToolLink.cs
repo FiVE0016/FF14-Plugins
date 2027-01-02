@@ -3,7 +3,7 @@ using LocalToolkit.WinMan;
 namespace LocalToolkit;
 
 // Leave retired page IDs 0 and 8 unused so existing ImGui IDs stay stable.
-internal enum ToolPage { Combat = 1, Windows, Items, Languages, Plugins, Maintenance, Manual, Support = 9, Mobility, HostSettings, Input, WorldVisit, Tutorial }
+internal enum ToolPage { Combat = 1, Windows, Items, Languages, Plugins, Maintenance, Manual, Support = 9, Mobility, HostSettings, Input, WorldVisit }
 
 // Index the existing help registry. There is only one description, command
 // list and set of options regardless of whether a user arrives via search.
@@ -49,10 +49,11 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
         Topic == ToolboxHelp.SheathedAutomation ? "收刀时暂停自动循环 循环 暂停" :
         Topic == ToolboxHelp.JoinPartyAttack ? "同队开战 同队参战 队友开怪 同小队成员攻击" :
         Topic == MaintenanceHelpTopics.Overlaps ? "插件冲突 功能重叠 重复功能检测 冗余" :
+        Topic == WindowHelpTopics.DutyFinder ? "任务搜索器 任务副本 排本 匹配 参加 解除选择 黄条 齿轮 解限" :
         Topic == WindowHelpTopics.MouseClickThrough ? "点击穿透 鼠标穿透" :
         Topic == ToolboxHelp.RaiseChatEnabled || Topic == ToolboxHelp.RaiseChatOptions ? "复活喊话 复活播报 拉人喊话 自动说话 对话框" :
         Topic == ToolboxHelp.AutoRaiseDutyOnly ? "副本外不自动复活 海都 野外拉人" :
-        Topic == ToolboxHelp.WorldVisit ? "一键旅行 一键跨服 快速跨服 yjkf kskf yjlx 传送 个人房屋 部队房屋 个人公寓 按址前往 住宅区 门牌 房号 房区 扩建区 海雾村 薰衣草苗圃 高脚孤丘 白银乡 穹顶皓天 地区 筛选 大国防联军 军营 冒险者分队 兵营 军票 人事负责人 陆行鸟 莫古力 猫小胖 豆豆柴 回旅馆 旅店 水晶收藏 前往旗标 转服 服务器 跨界传送 返回原服 世界访问 换服 大水晶 SPARROW 海都 太阳海岸 水晶塔" :
+        Topic == ToolboxHelp.WorldVisit ? "一键旅行 一键跨服 快速跨服 yjkf kskf yjlx 传送 个人房屋 部队房屋 个人公寓 按址前往 收藏地址 地址收藏 收藏与备注 地址备注 备注地址 地址簿 历史记录 历史上限 直接前往 住宅区 门牌 房号 房区 扩建区 海雾村 薰衣草苗圃 高脚孤丘 白银乡 穹顶皓天 地区 筛选 大国防联军 军营 冒险者分队 兵营 军票 人事负责人 陆行鸟 莫古力 猫小胖 豆豆柴 回旅馆 旅店 水晶收藏 前往旗标 转服 服务器 跨界传送 返回原服 世界访问 换服 大水晶 SPARROW 海都 太阳海岸 水晶塔" :
         Topic == ToolboxHelp.SmartEvade ? "自动位移 躲避机制 躲技能" : Header switch
         {
             "BossMod 联动" => "BMR BossMod Reborn 射程",
@@ -98,6 +99,8 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
             return new(t, section, ToolPage.Items, 0,
                 t == MaintenanceHelpTopics.MarketHover || t == MaintenanceHelpTopics.MarketSplitQuality ? "国服比价" :
                 t == MaintenanceHelpTopics.BestGearset ? "套装更新" :
+                t == MaintenanceHelpTopics.CharacterGearset ? "点击切职" :
+                t == MaintenanceHelpTopics.VendorSale ? "自动出售" :
                 t == MaintenanceHelpTopics.Repair ? "自动修理" :
                 t == MaintenanceHelpTopics.Dresser ? "投影柜" :
                 t == MaintenanceHelpTopics.Potions || t == MaintenanceHelpTopics.PotionDutyOnly ||
@@ -110,7 +113,6 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
         if (section.StartsWith("维护", StringComparison.Ordinal))
             return new(t, section, ToolPage.Maintenance, 0,
                 t == MaintenanceHelpTopics.Overlaps ? "重复功能" :
-                t == MaintenanceHelpTopics.Activity ? "最近事件" :
                 t == MemoryHelpTopics.Diagnostics ? "内存诊断" :
                 t == MaintenanceHelpTopics.Idle ? "防挂机登出" :
                 t == MaintenanceHelpTopics.Session || t == MaintenanceHelpTopics.ExitCountdown ||

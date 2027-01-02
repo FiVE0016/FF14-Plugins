@@ -73,7 +73,7 @@ internal static class OverlapSnapshot
             }
         }
 
-        // Both inspected builds use Nodes -> config key -> Values and the
+        // The inspected builds use Nodes -> config key -> Values and the
         // same eight boolean fields. Other builds remain unknown.
         static void Reborn(JsonElement root, Action<string, bool?> add)
         {
@@ -87,6 +87,7 @@ internal static class OverlapSnapshot
         }
         Source("BossModReborn", "7.5.8.37", Reborn);
         Source("BossModReborn", "7.5.8.39", Reborn);
+        Source("BossModReborn", "7.5.8.40", Reborn);
         Source("WrathCombo", "1.0.4.29", Wrath);
         Source("Questionable", "16.1.0.1", (root, add) =>
         {

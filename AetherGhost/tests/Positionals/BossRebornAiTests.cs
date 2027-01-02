@@ -93,6 +93,17 @@ internal static class BossRebornAiTests
         Set(manager, "_targets", resolver);
         var ai = Blank("AI.AIManager");
         Set(ai, "_hints", hints);
+        var modular = boss.GetName().Version?.Revision == 40;
+        object? liveSettings = null;
+        if (modular)
+        {
+            liveSettings = Blank("AI.AISettings");
+            Set(liveSettings, "<Current>k__BackingField", config);
+            Set(ai, "_settings", liveSettings);
+            check(boss.GetType("BossMod.Autorotation.Preset") == null &&
+                B("IPCProvider").GetField("Prefix", Static)?.GetRawConstantValue() as string == "BossModReborn.",
+                "BMR .40 module movement and separate IPC namespace");
+        }
         var aiInstance = B("AI.AIManager").GetField("Instance", Static)!;
         var originalAi = aiInstance.GetValue(null);
         var sheathed = K("SheathedAutomationAdapters");
@@ -260,25 +271,44 @@ internal static class BossRebornAiTests
             check(Melee() && !Melee() && goals.Count == 2 && ReferenceEquals(directional, goals[0]) &&
                 Score(0, -3) > Score(3, 0), "keep higher priority directional score and add only one soft ring");
             goals.Clear();
-            var preset = Activator.CreateInstance(B("Autorotation.Preset"), ["Movement Only"])!;
-            var tracks = (IList)Read(preset, "Modules")!;
-            foreach (var track in new[] { "StayCloseToTarget", "GoToPositional" })
-                tracks.Add(Activator.CreateInstance(B("Autorotation.Preset+ModuleSettings"),
-                    [B("Autorotation.MiscAI." + track), null, null])!);
-            Set(ai, "<Preset>k__BackingField", preset);
-            Probe(true, "empty movement preset");
-            check(Apply(), "BMR shipped Movement Only placeholders are compatible");
-            goals.Clear();
-            foreach (var item in tracks)
-            foreach (var field in new[] { "SerializedSettings", "TransientSettings" })
+            if (modular)
             {
-                var choices = (IList)Read(item!, field)!;
-                choices.Add(Blank("Autorotation.Preset+ModuleSetting"));
-                Probe(false, "configured " + field + " track");
-                check(!Apply() && !Melee() && goals.Count == 0, "BMR yields to a configured " + field + " track");
-                choices.Clear();
+                var temporary = Blank("AI.AIConfig");
+                Set(liveSettings!, "<Current>k__BackingField", temporary);
+                foreach (var key in new[] { "StayNearTarget", "AlwaysGoToPositional", "MoveToFixedSpot", "ForbidMovement" })
+                {
+                    Set(temporary, key, true);
+                    Probe(false, "hotkey override " + key);
+                    check(!Apply() && !Melee() && !Area(2) && goals.Count == 0, "BMR yields to " + key);
+                    Set(temporary, key, false);
+                }
+                Set(liveSettings!, "<Current>k__BackingField", null);
+                Probe(false, "unavailable current settings");
+                Set(liveSettings!, "<Current>k__BackingField", config);
+                Probe(true, "restore current settings after override");
             }
-            Set(ai, "<Preset>k__BackingField", null);
+            else
+            {
+                var preset = Activator.CreateInstance(B("Autorotation.Preset"), ["Movement Only"])!;
+                var tracks = (IList)Read(preset, "Modules")!;
+                foreach (var track in new[] { "StayCloseToTarget", "GoToPositional" })
+                    tracks.Add(Activator.CreateInstance(B("Autorotation.Preset+ModuleSettings"),
+                        [B("Autorotation.MiscAI." + track), null, null])!);
+                Set(ai, "<Preset>k__BackingField", preset);
+                Probe(true, "empty movement preset");
+                check(Apply(), "BMR shipped Movement Only placeholders are compatible");
+                goals.Clear();
+                foreach (var item in tracks)
+                foreach (var field in new[] { "SerializedSettings", "TransientSettings" })
+                {
+                    var choices = (IList)Read(item!, field)!;
+                    choices.Add(Blank("Autorotation.Preset+ModuleSetting"));
+                    Probe(false, "configured " + field + " track");
+                    check(!Apply() && !Melee() && goals.Count == 0, "BMR yields to a configured " + field + " track");
+                    choices.Clear();
+                }
+                Set(ai, "<Preset>k__BackingField", null);
+            }
             Set(player, "TargetID", 0UL);
             Probe(true, "permitted virtual target", solo: true);
             check(Equals(goalType.GetMethod("SoloCandidate", Instance)!.Invoke(goal, [manager]), enemyId) && Apply(true) &&
@@ -319,7 +349,7 @@ internal static class BossRebornAiTests
             }
             Set(enemies[1]!, "_priority", -4);
             check(!Area(2) && goals.Count == 0, "BMR forbidden enemy guard");
-            if (boss.GetName().Version is { Major: 7, Minor: 5, Build: 8, Revision: 39 })
+            if (boss.GetName().Version is { Major: 7, Minor: 5, Build: 8, Revision: 39 or 40 })
                 CheckCastDanger();
         }
         finally
@@ -462,6 +492,17 @@ internal static class BossRebornAiTests
             Reject(config, "FollowTarget", true, "following a target");
             Reject(config, "MovementMode", Enum.Parse(B("AI.AIMovementMode"), "PositionalOnly"), "positional-only movement");
             Reject(config, "ForbidMovement", true, "paused movement");
+            if (modular)
+            {
+                var movement = Blank("AI.ModuleMovement");
+                foreach (var strategy in new[] { "None", "Explicit" })
+                {
+                    Set(movement, "<Destination>k__BackingField",
+                        Enum.Parse(B("Autorotation.MiscAI.NormalMovement+DestinationStrategy"), strategy));
+                    Reject(behaviour, "_moduleMovement", movement, "module destination " + strategy);
+                }
+                Reject(liveSettings!, "<Current>k__BackingField", null, "missing live settings");
+            }
             Reject(player, "IsDead", true, "a dead player");
             Reject(player, "InCombat", false, "out-of-combat movement");
             Reject(player, "MountId", 1u, "a mounted player");

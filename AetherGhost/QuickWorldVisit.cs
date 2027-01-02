@@ -87,7 +87,10 @@ internal sealed partial class QuickWorldVisit : IDisposable
         worlds = WorldVisitCatalog.Build(data.GetExcelSheet<World>());
         menu = new(gui, objects, player, client, flags, data, evaluator, worlds.Select(w => w.Name).ToHashSet(StringComparer.Ordinal));
         wardMenu = new(gui, objects, player, client, flags, data, evaluator);
-        housingNetwork = new(gui, objects, player, client, flags, data);
+        housingNetwork = new(gui, objects, player, client, flags, data, detail =>
+        {
+            if (prefs.Current.WorldVisitDiagnostics) log.Information("[住宅小水晶] {Detail}", detail);
+        });
         path = pi.GetIpcSubscriber<uint, uint, float, Dictionary<string, object>, Task>("MappingTheRealm.PathToInteractableById");
         mine = pi.GetIpcSubscriber<bool>("MappingTheRealm.IsPathingForCaller");
         stop = pi.GetIpcSubscriber<Task>("MappingTheRealm.StopAsync");
@@ -338,7 +341,12 @@ internal sealed partial class QuickWorldVisit : IDisposable
             End(manual);
             return;
         }
-        if (now >= deadline) { End(submitted ? "游戏仍可能在排队，请查看原生跨界窗口。" : "行程超时，未重试。"); return; }
+        if (now >= deadline)
+        {
+            if (sparrow?.Moving == true) failedSparrowLeg = sparrow.Target;
+            End(submitted ? "游戏仍可能在排队，请查看原生跨界窗口。" : "行程超时，重新核对路线。");
+            return;
+        }
         if (mayTeleport && route is { IsCompleted: false } && crystals.InParty)
         {
             if (provider == null || provider != navigation.VisitProvider || !stopGate.Matches(provider) || !Owns())
@@ -412,9 +420,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
 #if JOURNAL
                 JourneyJournal.Note("SPARROW 暂无合适的旅行路线", "重新核对交通设置");
 #endif
-                if (residence != null) { End("SPARROW 未找到符合当前交通设置的路线。"); return; }
-                sparrow = null;
-                requested = now;
+                failedSparrowLeg = sparrow.Target;
+                End("SPARROW 未找到符合当前交通设置的路线。");
                 return;
             }
             if (result == SparrowTravel.Result.Teleported)
@@ -422,7 +429,11 @@ internal sealed partial class QuickWorldVisit : IDisposable
             if (result == SparrowTravel.Result.Stopped)
             {
                 if (journey == Trip.House && sparrow.LocalWalkFailed && ChangeHouseLeg(now)) sparrow = null;
-                else End(sparrow.Status);
+                else
+                {
+                    if (sparrow.RouteFailed) failedSparrowLeg = sparrow.Target;
+                    End(sparrow.Status);
+                }
                 return;
             }
             if (result != SparrowTravel.Result.Arrived) return;
@@ -558,9 +569,11 @@ internal sealed partial class QuickWorldVisit : IDisposable
         }
         if (now - requested > 5000) { End("跨服准备超时，请重新启动。"); return; }
         var canWalk = !flags[ConditionFlag.Mounted] && !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving];
-        if (canWalk && navigation.SparrowProvider != null &&
-            (menu.TryHub(hub.Id, out var point) || menu.TryHubPoint(hub.Id, out point)) &&
-            TrySparrow(hub.Territory, point, 5, HubLabel(hub.Id) + "大水晶", hub.Id)) return;
+        if (canWalk && (menu.TryHub(hub.Id, out var point) || menu.TryHubPoint(hub.Id, out point)))
+        {
+            if (TryWaypoint(now, hub.Territory, point, 5, HubLabel(hub.Id) + "大水晶", hub.Id)) return;
+        }
+        else if (TryPathfinder(now)) return;
         if (client.TerritoryType == hub.Territory && canWalk && objects.LocalPlayer is { } actor &&
             menu.TryHub(hub.Id, out var crystal) &&
             snapshot.LocalTravel(Vector3.Distance(actor.Position, crystal), CanTravel(navigation.VisitProvider)) != NavigationEngine.Realm &&
@@ -737,6 +750,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
 
     private void ReleaseLeg()
     {
+        pathfinderWaypoint = null;
         pathfinderReceipt = PathfinderResult.None;
         pathfinderStable = 0;
         try
@@ -765,6 +779,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         recovery.Clear();
         ReleaseLeg();
         pathfinderRetry = 0;
+        failedSparrowLeg = null;
 #if JOURNAL
         if (journalStarted)
         {

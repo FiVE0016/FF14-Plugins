@@ -55,7 +55,7 @@ internal static partial class MaintenancePanel
         CombatSection("职业雷达射程与自动循环");
         var offset = radarOffsetDraft ?? prefs.Current.PvpRadarRangeOffset;
         var commitOffset = PvpNumber.Int("统一增减", ref offset, PvpRadarRange.OffsetMin, PvpRadarRange.OffsetMax,
-            "%+d 米", width, out var offsetActive, ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
+            PvpNumber.SignedMeters(offset), width, out var offsetActive, ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic);
         radarOffsetDraft = offsetActive ? offset : null;
         if (commitOffset && offset != prefs.Current.PvpRadarRangeOffset)
             Save(next => next.PvpRadarRangeOffset = offset);

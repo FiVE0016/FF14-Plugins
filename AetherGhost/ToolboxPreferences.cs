@@ -96,6 +96,7 @@ public sealed class Configuration : IPluginConfiguration
     public int MeleePositionalLead { get; set; } = 1;
     public int MeleePositionalBuffer { get; set; } = 1;
     public int MeleePositionalJobs { get; set; } = 0b11_1111;
+    public bool OptimizeDutyFinder { get; set; } = true;
     public bool JobGaugesBehindUi { get; set; }
     public MinimapLayer MinimapOrder
     {
@@ -130,6 +131,9 @@ public sealed class Configuration : IPluginConfiguration
     public bool ApproachBlockedTarget { get; set; }
     public HashSet<string> WorldFavorites { get; set; } = [];
     public uint WorldVisitHub { get; set; }
+    public Dictionary<ulong, string[]> HousingHistory { get; set; } = [];
+    public Dictionary<ulong, int> HousingHistoryLimits { get; set; } = [];
+    public Dictionary<ulong, HousingAddressBook> HousingBookmarks { get; set; } = [];
     public HashSet<string> TravelFavorites { get; set; } = [];
     public uint TravelInn { get; set; }
     public bool WorldVisitDiagnostics { get; set; } = true;
@@ -141,6 +145,13 @@ public sealed class Configuration : IPluginConfiguration
     public bool MarketHover { get; set; }
     public bool MarketSplitQuality { get; set; } = true;
     public bool AutoBestGearset { get; set; }
+    public bool ClickClassGearset { get; set; } = true;
+    public bool AutoVendorSale { get; set; }
+    public int VendorSaleLimit { get; set => field = value is >= 1 and <= 999999999 ? value : 0; }
+    public int VendorMarketProtection { get; set => field = value is >= 1 and <= 999999999 ? value : 0; }
+    public int VendorNpcComparison { get; set; }
+    public int VendorMarketComparison { get; set; } = 3;
+    public HashSet<uint> VendorSaleKeep { get; set; } = [];
     public bool AutoRepairAtNpc { get; set; } = true;
     public bool AutoStoreGlamourOutfits { get; set; }
     public bool AutoStoreCabinetItems { get; set; }
@@ -182,6 +193,10 @@ public sealed class Configuration : IPluginConfiguration
         copy.UiColors = new(UiColors ?? []);
         copy.OverviewTools = OverviewTools?.ToArray();
         copy.WorldFavorites = new(WorldFavorites ?? []);
+        copy.HousingHistory = (HousingHistory ?? []).ToDictionary(p => p.Key, p => p.Value?.ToArray() ?? []);
+        copy.HousingHistoryLimits = new(HousingHistoryLimits ?? []);
+        copy.HousingBookmarks = (HousingBookmarks ?? []).ToDictionary(p => p.Key, p => p.Value?.Copy() ?? new());
+        copy.VendorSaleKeep = new(VendorSaleKeep ?? []);
         copy.TravelFavorites = new(TravelFavorites ?? []);
         copy.FavoriteTools = new(FavoriteTools ?? [], StringComparer.Ordinal);
         copy.FavoritePlugins = new(FavoritePlugins ?? [], StringComparer.OrdinalIgnoreCase);

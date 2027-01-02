@@ -138,9 +138,13 @@ internal sealed partial class DredgenWindow
         {
             float x = mid.X, y = mid.Y;
             float spacing = diameter * .49f;
-            draw.AddRectFilledMultiColor(a, b, 0, Band(.075f), Band(.065f), 0);
+            // A translucent header must show through the artwork unchanged.
+            // Fade the line vertices themselves, never a second header layer.
+            var first = draw.VtxBuffer.Size;
+            draw.AddRectFilledMultiColor(a, b, Band(0), Band(.075f), Band(.065f), Band(0));
             var accent = Band(.45f);
             var faint = Band(.18f);
+            var fadeWidth = Math.Min(w * .38f, h * 3f);
             if (theme == DredgenTheme.Den)
             {
                 Span<Vector2> p = stackalloc Vector2[ContourSamples];
@@ -155,6 +159,19 @@ internal sealed partial class DredgenWindow
             {
                 // Faint angular wing bands for the Crucible. Woven orbit lines for Gambit.
                 Span<Vector2> wave = stackalloc Vector2[49];
+                // Long straight rules also need intermediate alpha samples.
+                void Rule(Vector2 from, Vector2 to, uint ink)
+                {
+                    if (small || Math.Min(from.X, to.X) >= a.X + fadeWidth)
+                    {
+                        draw.AddLine(from, to, ink);
+                        return;
+                    }
+                    Span<Vector2> points = stackalloc Vector2[17];
+                    for (var i = 0; i < points.Length; i++)
+                        points[i] = Vector2.Lerp(from, to, i / (points.Length - 1f));
+                    draw.AddPolyline(ref points[0], points.Length, ink, ImDrawFlags.None, 1f);
+                }
                 for (int sign = -1; sign <= 1; sign += 2)
                 {
                     float tip = x + sign * spacing;
@@ -172,9 +189,9 @@ internal sealed partial class DredgenWindow
                             float reach = Math.Min(length, lift * 1.7f);
                             var corner = start + new Vector2(sign * reach, dir * reach * .58f);
                             draw.AddLine(start, corner, Math.Abs(k) == 1 ? accent : faint, 1.3f);
-                            draw.AddLine(corner, new(side, corner.Y), faint);
+                            Rule(corner, new(side, corner.Y), faint);
                             if (length > h * 1.4f)
-                                draw.AddLine(new(tip + sign * (h * .6f + reach), corner.Y), new(tip + sign * (h * 1.4f + reach), corner.Y), accent);
+                                Rule(new(tip + sign * (h * .6f + reach), corner.Y), new(tip + sign * (h * 1.4f + reach), corner.Y), accent);
                         }
                         else
                         {
@@ -188,7 +205,7 @@ internal sealed partial class DredgenWindow
                             draw.AddPolyline(ref wave[0], wave.Length, Math.Abs(k) == 1 ? accent : faint, ImDrawFlags.None, 1f);
                         }
                     }
-                    draw.AddLine(new(tip, y), new(side, y), Band(.63f));
+                    Rule(new(tip, y), new(side, y), Band(.63f));
                     if (length > h * .75f)
                     {
                         var center = new Vector2(tip + sign * .5f * h, y);
@@ -197,11 +214,7 @@ internal sealed partial class DredgenWindow
                     }
                 }
             }
-            if (!small)
-            {
-                var baseColor = Surface(UiPart.Header, style.Panel, 235);
-                draw.AddRectFilledMultiColor(a, new(a.X + w * .38f, b.Y), baseColor, 0, 0, baseColor);
-            }
+            if (!small) GuideArt.FadeLeft(draw, first, a.X, fadeWidth);
             Brand(theme, mid, diameter, (tone & 0xff000000) | 0x00ffffff);
         }
         finally { draw.PopClipRect(); }

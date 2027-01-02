@@ -67,16 +67,9 @@ internal sealed unsafe partial class AutoGearsetModule
 
     private void SyncSet(Request r, Gearset.GearsetEntry* entry, long now)
     {
-        if (now - r.Started < 1500 || now - r.StableSince < SettleMs) return;
-        for (var i = 0; i < Count; i++)
-        {
-            // Do not replace a saved item with an unrelated piece left by an incomplete switch.
-            if (!SlotConfirmed(i, r.Saved, r.Live, r.Plan!.Sources[i]))
-            {
-                Finish(r, "切换后的穿戴与套装不符，未覆盖套装。");
-                return;
-            }
-        }
+        // The initial set was already checked, including reversed rings. After upgrades
+        // compare against the actual starting positions and the verified replacements.
+        if (!r.Plan!.Complete(r.Live, r.Initial!, r.WaitingFor)) return;
         var button = UpdateButton();
         var delta = Compare(r, entry, button);
         if (!NeedsUpdate(r.Changed, delta))
@@ -90,12 +83,12 @@ internal sealed unsafe partial class AutoGearsetModule
     private void Save(Request r, long now, GearMismatch delta)
     {
         var agent = AgentGearSet.Instance();
-        if (agent == null || disposed || !preferences.Current.AutoBestGearset || Volatile.Read(ref pending) != r) return;
+        if (agent == null || !Current(r) || !r.Plan!.Complete(r.Live, r.Initial!, r.WaitingFor)) return;
         r.LastSave = now;
         r.Attempts++;
         Status = "正在确认游戏的套装更新结果。";
-        log.Information("[自动最强装备] 请求更新套装，换装 {Count} 件，差异 {Difference}，第 {Attempt} 次。",
-            r.Changed, delta, r.Attempts);
+        log.Information("[自动最强装备] 请求更新套装 {Index}，换装 {Count} 件，差异 {Difference}，第 {Attempt} 次。",
+            r.Index + 1, r.Changed, delta, r.Attempts);
         // Use the gearset agent, never the create-if-missing operation or direct UI state writes.
         if (!agent->UpdateGearset(r.Index))
             Finish(r, "游戏拒绝更新套装，请检查当前装备。");
@@ -104,7 +97,6 @@ internal sealed unsafe partial class AutoGearsetModule
     private void VerifySave(Request r, Gearset.GearsetEntry* entry, long now)
     {
         var elapsed = now - r.LastSave;
-        if (elapsed < VerifyMs || now - r.StableSince < SettleMs) return;
         if (!r.Live.AsSpan().SequenceEqual(r.Plan!.Target))
         {
             Finish(r, "保存期间穿戴发生变化，已停止复核。");

@@ -24,7 +24,7 @@ internal sealed partial class RaiseWrath(IDalamudPluginInterface pi, IPluginLog 
     private TargetHarmonyPatch? bossQueue;
     private readonly BossHealRetry queueRetry = new();
     private bool? healer, caster;
-    private long nextWarning, retryAt;
+    private long nextWarning, nextQueueWarning, retryAt;
     private bool disposed;
 
     internal string Status { get; private set; } = "等待 WrathCombo。";
@@ -93,7 +93,7 @@ internal sealed partial class RaiseWrath(IDalamudPluginInterface pi, IPluginLog 
     private void Release()
     {
         Interlocked.CompareExchange(ref active, null, this);
-        try { bossQueue?.Remove(); } catch (Exception error) { Warn(error); }
+        try { bossQueue?.Remove(); } catch (Exception error) { WarnQueue(bossQueue?.Assembly, error); }
         bossQueue = null;
         queueRetry.Reset();
         var old = binding;
@@ -110,6 +110,20 @@ internal sealed partial class RaiseWrath(IDalamudPluginInterface pi, IPluginLog 
         if (now < nextWarning) return;
         nextWarning = now + 30000;
         try { log.Warning("[复活键] WrathCombo 接口不可用。{Error}", DiagnosticPrivacy.Error(error)); }
+        catch (Exception) { }
+    }
+
+    private void WarnQueue(Assembly? provider, Exception error)
+    {
+        var now = Environment.TickCount64;
+        if (now < nextQueueWarning) return;
+        nextQueueWarning = now + 30000;
+        try
+        {
+            var name = provider?.GetName();
+            log.Warning("[复活键] {Provider} {Version} 自动复活队列协调异常。{Error}",
+                name?.Name ?? "BossMod", name?.Version?.ToString() ?? "未知版本", DiagnosticPrivacy.Error(error));
+        }
         catch (Exception) { }
     }
 
@@ -146,7 +160,7 @@ internal sealed partial class RaiseWrath(IDalamudPluginInterface pi, IPluginLog 
         try
         {
             if (bossQueue?.Installed == true && BossProvider.IsLoaded(pi, bossQueue.Assembly)) return;
-            try { bossQueue?.Remove(); } catch (Exception error) { Warn(error); }
+            try { bossQueue?.Remove(); } catch (Exception error) { WarnQueue(bossQueue?.Assembly, error); }
             bossQueue = null;
             boss = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => BossProvider.IsLoaded(pi, a));
             if (boss == null) return;
@@ -159,12 +173,15 @@ internal sealed partial class RaiseWrath(IDalamudPluginInterface pi, IPluginLog 
             var patch = new TargetHarmonyPatch(method, Callback(nameof(BeginQueue)), "local.localtoolkit.wrath-raise-queue");
             patch.InstallScoped(Callback(nameof(EndQueue)));
             bossQueue = patch;
+            var name = boss.GetName();
+            log.Information("[复活键] 已接入 {Provider} {Version} 自动复活队列协调。",
+                name.Name ?? "BossMod", name.Version?.ToString() ?? "未知版本");
         }
         catch (Exception error)
         {
             Status += " BossMod 自动队列未接入。";
             queueRetry.Delay(boss);
-            Warn(error);
+            WarnQueue(boss, error);
         }
     }
 

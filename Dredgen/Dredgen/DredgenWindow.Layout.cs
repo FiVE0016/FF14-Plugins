@@ -15,7 +15,7 @@ internal sealed partial class DredgenWindow
         (Page.Tactics, Glyph.Radar, "04", "战术与地图", "雷达、音效与地图接管"),
         (Page.Stats, Glyph.Chart, "05", "战斗统计", "对局表现与匿名导出"),
         (Page.Map, Glyph.Map, "06", "全局地图", "战场地形与人员位置"),
-        (Page.Manual, Glyph.Book, "07", "使用说明", "功能说明与操作方法"),
+        (Page.Manual, Glyph.Book, "07", "使用说明", "功能介绍、教程与更新"),
         (Page.Input, Glyph.Keys, "08", InputSettingsPage.Title, "按键绑定与可拖动功能"),
     ];
 
@@ -103,9 +103,8 @@ internal sealed partial class DredgenWindow
         var area = new Vector2(size.X - 2 * inset, Math.Max(em * 2, bottom - top.Y - em * .58f));
         var listing = Listing;
         var page = MaintenancePanel.ActivePage;
-        var id = listing ? "##results" : view == View.Guide ? "##starter" :
-            view == View.Manual ? "##manual" : $"##battle{(int)page}";
-        var panel = listing || view is View.Manual or View.Guide || page is not (Page.Tactics or Page.Map);
+        var id = listing ? "##results" : view == View.Manual ? "##manual" : $"##battle{(int)page}";
+        var panel = listing || view == View.Manual || page is not (Page.Tactics or Page.Map);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .9f));
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, 1f);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, panel ? ToolboxUi.Surface : Vector4.Zero);
@@ -121,12 +120,7 @@ internal sealed partial class DredgenWindow
                     scrollToStart = false;
                 }
                 if (listing) DrawResults();
-                else if (view == View.Guide)
-                {
-                    if (Guide == null) ToolboxHelp.DrawGuide(Visit);
-                    else if (Guide.Draw()) LeaveGuide();
-                }
-                else if (view == View.Manual) ToolboxHelp.DrawGuide(Visit);
+                else if (view == View.Manual) ToolboxHelp.DrawGuide(ref manualPage, Guide, Visit);
                 else
                 {
                     ToolboxUi.Jump = destination;
@@ -170,7 +164,7 @@ internal sealed partial class DredgenWindow
         var brand = Math.Clamp(size.Y * .117f, em * 2.6f, em * 5.3f);
         var foot = (compact ? 2.55f : 4.35f) * em;
         var section = compact ? .38f * em : Math.Min(em * 2.14f, size.Y * .046f);
-        var row = Math.Min(3.42f * em, (size.Y - brand - foot - 3 * section - em * .6f) / (Navigation.Length + 1));
+        var row = Math.Min(3.42f * em, (size.Y - brand - foot - 3 * section - em * .6f) / Navigation.Length);
         var bottom = pos.Y + size.Y;
         var brandY = pos.Y + brand * .5f;
         draw.AddRectFilledMultiColor(pos, pos + new Vector2(size.X, brand),
@@ -189,18 +183,6 @@ internal sealed partial class DredgenWindow
         }
 
         var y = pos.Y + brand + .13f * em;
-        var guidePos = new Vector2(left, y);
-        var guideSize = new Vector2(right - left, row * .91f);
-        if (Hit("##starterGuide", guidePos, guideSize)) OpenGuide();
-        var guideActive = view == View.Guide && !Listing;
-        var guideHover = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-        var guideMid = y + guideSize.Y * .5f;
-        draw.AddRectFilled(guidePos, guidePos + guideSize, guideActive
-            ? Surface(UiPart.Selected, Skin.Pressed, 216) : Surface(UiPart.Button, Skin.Raised, 183), .24f * em);
-        draw.AddRect(guidePos, guidePos + guideSize, guideActive || guideHover ? Accent : Line, .24f * em);
-        Icon(Glyph.Flame, new(left + 1.3f * em, guideMid), 1.12f * em, Accent);
-        Text(new(left + 2.49f * em, guideMid), GuideTitle, guideActive || guideHover ? White : Accent);
-        y += row;
         foreach (var (page, icon, number, name, _) in Navigation)
         {
             if (GroupStart(page) is { } group)

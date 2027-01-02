@@ -13,7 +13,7 @@ internal static class BossRideQueueTests
         Type B(string name) => boss.GetType("BossMod." + name, true)!;
         var type = dredgen.GetType("LocalToolkit.PvpMountQueue", true)!;
         var fields = type.GetMethod("Bind", statics)!.Invoke(null, [boss]);
-        var supported = boss.GetName() is { Name: "BossModReborn", Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 } };
+        var supported = boss.GetName() is { Name: "BossModReborn", Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 or 40 } };
         check((fields != null) == supported, "mount queue observer binds only the supported Reborn build");
         if (fields == null) return;
         var queue = RuntimeHelpers.GetUninitializedObject(B("ManualActionQueueTweak"));

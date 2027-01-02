@@ -2,6 +2,7 @@ using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
@@ -22,6 +23,7 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
     private readonly IGameInteropProvider interop;
     private readonly IDataManager data;
     private readonly IGameGui gameGui;
+    private readonly Func<bool> pressingJob;
     private Hook<RaptureGearsetModule.Delegates.EquipGearset>? hook;
     private ExcelSheet<Item>? items;
     private volatile bool armed, disposed;
@@ -36,7 +38,7 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         internal readonly int Index = index;
         internal long Started = now;
         internal long PausedAt;
-        internal long Earliest = now + 650;
+        internal bool Sampled;
         internal readonly uint[] Saved = new uint[Count], Live = new uint[Count];
         internal byte Job, Plate, Banner;
         internal byte[]? SetName;
@@ -44,7 +46,7 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         internal AutoGearsetPlan? Plan;
         internal int WaitingFor = -1, Changed;
         internal uint Previous;
-        internal long Sent, StableSince;
+        internal long Sent;
         internal readonly GearDetails[] Worn = new GearDetails[Count], Before = new GearDetails[Count];
         internal GearView View, RegisteredView;
         internal int Attempts;
@@ -53,7 +55,8 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
     }
 
     internal AutoGearsetModule(ToolboxPreferences preferences, IFramework framework, IClientState client,
-        ICondition condition, IObjectTable objects, IPluginLog log, IGameInteropProvider interop, IDataManager data, IGameGui gameGui)
+        ICondition condition, IObjectTable objects, IPluginLog log, IGameInteropProvider interop, IDataManager data,
+        IGameGui gameGui, Func<bool> pressingJob)
     {
         this.preferences = preferences;
         this.framework = framework;
@@ -64,6 +67,7 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         this.interop = interop;
         this.data = data;
         this.gameGui = gameGui;
+        this.pressingJob = pressingJob;
         framework.Update += Update;
     }
 
@@ -72,14 +76,19 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
     private int OnEquip(RaptureGearsetModule* module, int index, byte plate)
     {
         var result = hook!.OriginalDisposeSafe(module, index, plate);
+        var previous = Volatile.Read(ref pending);
         RecordSwitch(result, index);
+        if (previous != null && previous != Volatile.Read(ref pending))
+            log.Information("[自动最强装备] 套装 {Index} 已中断，{Stage}。", previous.Index + 1,
+                previous.Attempts == 0 ? "未确认完成，未写入" : "已提交更新，停止后续复核");
         return result;
     }
 
     private void RecordSwitch(int result, int index)
     {
         if (!armed || disposed) return;
-        // A later request invalidates the earlier one, even if the later switch failed.
+        // UpdateGearset writes what is worn now. A superseded request can never be replayed,
+        // even if the player switches back to the same slot (A -> B -> A).
         Interlocked.Exchange(ref pending, result == 0 && index is >= 0 and < 100
             ? new Request(index, Environment.TickCount64) : null);
     }
@@ -119,11 +128,10 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         {
             var duration = Math.Max(0, now - work.PausedAt);
             work.Started += duration;
-            work.StableSince = now;
+            work.Sampled = false;
             if (work.Sent > 0) work.Sent += duration;
             if (work.LastSave > 0) work.LastSave += duration;
             work.PausedAt = 0;
-            work.Earliest = now + 350;
             return true;
         }
         return false;
@@ -164,8 +172,6 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
                 Finish(work, "确认超时，未确认套装更新。");
                 return;
             }
-            if (now < work.Earliest) return;
-            work.Earliest = now + 80;
             Step(work, player.ClassJob.RowId, (Character*)player.Address, now);
         }
         catch (Exception ex)
@@ -187,12 +193,18 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
 
     private void Step(Request r, uint job, Character* player, long now)
     {
+        // Only consecutive, complete framework observations count. A busy frame breaks the pair.
+        var sampled = r.Sampled;
+        r.Sampled = false;
         var sets = RaptureGearsetModule.Instance();
         var inv = InventoryManager.Instance();
         var rec = RecommendEquipModule.Instance();
-        if (sets == null || inv == null || rec == null) return;
+        var state = PlayerState.Instance();
+        if (sets == null || inv == null || rec == null || state == null || !state->IsLoaded ||
+            state->ContentId == 0 || sets->CharacterContentId != state->ContentId) return;
         if (sets->CurrentGearsetIndex != r.Index || r.Index >= sets->Entries.Length)
         {
+            if (r.Job == 0 && now - r.Started < 2_000) return;
             Finish(r, "当前套装已变更，已停止。");
             return;
         }
@@ -200,7 +212,8 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         const RaptureGearsetModule.GearsetFlag exists = RaptureGearsetModule.GearsetFlag.Exists;
         if (entry == null || entry->Id != r.Index || (entry->Flags & exists) == 0 || entry->ClassJob == 0 ||
             (entry->Flags & RaptureGearsetModule.GearsetFlag.MainHandMissing) != 0 ||
-            job != entry->ClassJob || r.Job != 0 && (entry->ClassJob != r.Job || entry->GlamourSetLink != r.Plate))
+            job != entry->ClassJob || state->CurrentClassJobId != job ||
+            r.Job != 0 && (entry->ClassJob != r.Job || entry->GlamourSetLink != r.Plate))
         {
             if (r.Job == 0 && now - r.Started < 2_000) return;
             Finish(r, "职业或套装不一致，已停止。");
@@ -226,15 +239,16 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
             r.Worn[i] = details;
         }
         if (r.Live[0] == 0) return;
-        if (changed) r.StableSince = now;
+        r.Sampled = true;
+        var stable = sampled && !changed;
         if (r.Attempts != 0)
         {
             r.ChangedSinceSave |= changed;
-            VerifySave(r, entry, now);
+            if (stable) VerifySave(r, entry, now);
             return;
         }
 
-        if (r.Initial == null)
+        if (r.Job == 0)
         {
             r.Job = entry->ClassJob;
             r.Plate = entry->GlamourSetLink;
@@ -244,19 +258,25 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
                 r.Before[i] = GearDetails.Registered(ref entry->Items[i]);
                 r.Saved[i] = r.Before[i].Id;
             }
-            if (r.Saved[0] != r.Live[0] || r.Saved[13] != r.Live[13]) return;
-            r.Initial = (uint[])r.Live.Clone();
             r.SetName = entry->Name.ToArray();
             r.Banner = entry->BannerIndex;
-            Status = "正在核对当前职业的最强装备。";
-            if (!rec->SetupForClassJob(r.Job)) Finish(r, "未能取得最强装备推荐。");
-            r.Earliest = now + 250;
-            return;
         }
-
         if (!OriginalSet(r, entry))
         {
             Finish(r, "套装记录已变更，未覆盖。");
+            return;
+        }
+        if (r.Initial == null)
+        {
+            if (!AutoGearsetSync.FullyEquipped(r.Saved, r.Live))
+            {
+                if (now - r.Started >= 2_000) Finish(r, "尚未换齐登记装备，未覆盖套装。");
+                return;
+            }
+            if (!Current(r)) return;
+            r.Initial = (uint[])r.Live.Clone();
+            Status = "正在核对当前职业的最强装备。";
+            if (!rec->SetupForClassJob(r.Job)) Finish(r, "未能取得最强装备推荐。");
             return;
         }
         if (r.Plan == null)
@@ -285,13 +305,14 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
             Finish(r, "装备不齐或穿戴状态变化，未更新套装。");
             return;
         }
-        if (disposed || !preferences.Current.AutoBestGearset || Volatile.Read(ref pending) != r) return;
+        if (!Current(r)) return;
         if (slot < 0)
         {
-            SyncSet(r, entry, now);
+            if (stable) SyncSet(r, entry, now);
             return;
         }
 
+        if (!stable || pressingJob()) return;
         var chest = Chest(slot);
         var from = r.Plan.Sources[slot];
         var source = inv->GetInventoryContainer(chest);
@@ -309,9 +330,18 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         r.Previous = r.Live[slot];
         r.Plan.Expected[slot] = r.Plan.Target[slot];
         r.Sent = now;
-        r.Earliest = now + 250;
+        r.Sampled = false;
         Status = "正在逐件确认装备，完成后更新套装。";
-        inv->MoveItemSlot(chest, (ushort)from, InventoryType.EquippedItems, (ushort)slot, true);
+        if (Current(r)) inv->MoveItemSlot(chest, (ushort)from, InventoryType.EquippedItems, (ushort)slot, true);
+    }
+
+    private bool Current(Request r)
+    {
+        if (!armed || disposed || Volatile.Read(ref pending) != r || !preferences.Current.AutoBestGearset) return false;
+        var sets = RaptureGearsetModule.Instance();
+        var state = PlayerState.Instance();
+        return sets != null && sets->CurrentGearsetIndex == r.Index && state != null && state->IsLoaded &&
+            state->ContentId != 0 && state->ContentId == sets->CharacterContentId && state->CurrentClassJobId == r.Job;
     }
 
     private static uint Id(InventoryItem* item) => item->ItemId == 0 || item->Quantity == 0 ? 0 :
@@ -373,7 +403,8 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
     {
         if (Interlocked.CompareExchange(ref pending, null, r) != r) return;
         Status = message;
-        log.Information("[自动最强装备] {Result}", message);
+        log.Information("[自动最强装备] 套装 {Index}，{Result} 耗时 {Elapsed} 毫秒。",
+            r.Index + 1, message, Environment.TickCount64 - r.Started);
     }
 
     public void Dispose()

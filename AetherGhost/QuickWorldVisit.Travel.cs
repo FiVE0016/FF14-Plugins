@@ -117,7 +117,7 @@ internal sealed partial class QuickWorldVisit
         departure = null;
         if (action == DepartureStep.Stopped) { End(sweep.Status); return false; }
         requested = now;
-        if (action == DepartureStep.Ready) return !TryPathfinder(now);
+        if (action == DepartureStep.Ready) return true;
         if (house != null)
         {
             if (!menu.StartWard(wardMenu, house.Address, now, sweep.Page))
@@ -268,8 +268,7 @@ internal sealed partial class QuickWorldVisit
         var desk = InnDesk.For(destinationRoom.Id);
         if (desk.Zone == 0) { End("没有核实这家旅馆的前台。"); return; }
         if (AtTravelPoint(desk.Zone, desk.Position, 2.75f)) { BeginDesk(now); return; }
-        if (TryPathfinder(now, desk.Zone, desk.Position)) return;
-        if (TrySparrow(desk.Zone, desk.Position, 2.75f, destinationRoom.Name + "前台", destinationRoom.Crystal)) return;
+        if (TryWaypoint(now, desk.Zone, desk.Position, 2.75f, destinationRoom.Name + "前台", destinationRoom.Crystal)) return;
         LaunchToPoint(desk.Zone, desk.Position, destinationRoom.Name + "前台", 2.75f);
     }
 

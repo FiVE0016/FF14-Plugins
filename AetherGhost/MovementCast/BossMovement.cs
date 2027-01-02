@@ -14,64 +14,74 @@ namespace LocalToolkit.MovementCast;
 internal sealed class BossMovement
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-    private readonly ICallGateSubscriber<float> rebornCastTime;
-    private readonly ICallGateSubscriber<bool> rebornCancelMechanic;
-    private readonly ICallGateSubscriber<bool> rebornCancelMechanicAi;
-    private readonly ICallGateSubscriber<bool> rebornMovement;
     private readonly ICallGateSubscriber<bool> subscriber;
     private readonly IDalamudPluginInterface plugins;
     private readonly object? channel;
-    private readonly object?[] rebornChannels;
+    private readonly RebornSignals[] signals;
     private readonly PropertyInfo? function;
     // A reload installs a new delegate. A binding cannot keep an unloaded provider alive.
     private readonly ConditionalWeakTable<Delegate, Reader> readers = new();
 
     public string? ProviderName { get; private set; }
 
+    private static object? Channel(object ipc) => ipc.GetType().GetProperty("Channel", Instance)?.GetValue(ipc);
+
     public BossMovement(IDalamudPluginInterface pi)
     {
         plugins = pi;
-        rebornCastTime = pi.GetIpcSubscriber<float>("BossMod.Hints.MaxCastTime");
-        rebornCancelMechanic = pi.GetIpcSubscriber<bool>("BossMod.Hints.ForceCancelCastMechanic");
-        rebornCancelMechanicAi = pi.GetIpcSubscriber<bool>("BossMod.Hints.ForceCancelCastMechanicAI");
-        rebornMovement = pi.GetIpcSubscriber<bool>("BossMod.Movement.IsMoving");
         subscriber = pi.GetIpcSubscriber<bool>("BossMod.Rotation.ActionQueue.HasEntries");
-        static object? Channel(object ipc) => ipc.GetType().GetProperty("Channel", Instance)?.GetValue(ipc);
         channel = Channel(subscriber);
-        rebornChannels = [Channel(rebornCastTime), Channel(rebornCancelMechanic), Channel(rebornCancelMechanicAi), Channel(rebornMovement)];
         function = channel?.GetType().GetProperty("Func", Instance);
+        signals = [new(pi, "BossModReborn."), new(pi, "BossMod.")];
     }
 
-    // Do not combine old and new delegates during a reload or use stale BMR signals after switching back.
-    private bool RebornReady(out Assembly? owner)
+    // .40 publishes the entire set under a new prefix. Do not mix delegates across
+    // prefixes or keep the previous provider alive after a reload.
+    private sealed class RebornSignals
     {
-        owner = null;
-        foreach (var source in rebornChannels)
+        internal readonly ICallGateSubscriber<float> CastTime;
+        internal readonly ICallGateSubscriber<bool> Cancel, CancelAi, Moving;
+        private readonly object?[] channels;
+
+        internal RebornSignals(IDalamudPluginInterface pi, string prefix)
         {
-            if (source == null || function?.GetValue(source) is not Delegate provider) return false;
-            owner ??= provider.Method.Module.Assembly;
-            if (provider.Method.Module.Assembly != owner) return false;
+            CastTime = pi.GetIpcSubscriber<float>(prefix + "Hints.MaxCastTime");
+            Cancel = pi.GetIpcSubscriber<bool>(prefix + "Hints.ForceCancelCastMechanic");
+            CancelAi = pi.GetIpcSubscriber<bool>(prefix + "Hints.ForceCancelCastMechanicAI");
+            Moving = pi.GetIpcSubscriber<bool>(prefix + "Movement.IsMoving");
+            channels = [Channel(CastTime), Channel(Cancel), Channel(CancelAi), Channel(Moving)];
         }
-        return owner?.GetName().Name == BossProvider.Reborn && BossProvider.IsLoaded(plugins, owner);
+
+        internal Assembly? Owner(IDalamudPluginInterface pi, PropertyInfo? function, bool complete)
+        {
+            if (complete && !(CastTime.HasFunction && Cancel.HasFunction && CancelAi.HasFunction && Moving.HasFunction))
+                return null;
+            Assembly? owner = null;
+            foreach (var source in channels)
+            {
+                if (source == null || function?.GetValue(source) is not Delegate target)
+                {
+                    if (complete) return null;
+                    continue;
+                }
+                var assembly = target.Method.Module.Assembly;
+                if (owner != null && owner != assembly) return null;
+                owner = assembly;
+            }
+            return owner?.GetName().Name == BossProvider.Reborn && BossProvider.IsLoaded(pi, owner) ? owner : null;
+        }
     }
 
     // Walking evidence does not require all four optional cast-budget IPCs.
-    // Only accept one currently loaded owner, never combine delegates across reloads.
     internal Assembly? NavigationOwner()
     {
         try
         {
-            Assembly? owner = null;
-            foreach (var source in rebornChannels)
-            {
-                if (source == null || function?.GetValue(source) is not Delegate target) continue;
-                var assembly = target.Method.Module.Assembly;
-                if (assembly.GetName().Name != BossProvider.Reborn || owner != null && owner != assembly) return null;
-                owner = assembly;
-            }
-            return owner != null && BossProvider.IsLoaded(plugins, owner) ? owner : null;
+            foreach (var group in signals)
+                if (group.Owner(plugins, function, false) is { } owner) return owner;
         }
-        catch (Exception) { return null; }
+        catch (Exception) { }
+        return null;
     }
 
     public bool TryGetCastWindow(out float seconds, out Assembly? reborn)
@@ -81,12 +91,12 @@ internal sealed class BossMovement
         ProviderName = null;
         try
         {
-            if (rebornCastTime.HasFunction && rebornCancelMechanic.HasFunction &&
-                rebornCancelMechanicAi.HasFunction && rebornMovement.HasFunction && RebornReady(out var owner))
+            foreach (var group in signals)
             {
-                float maxCastTime = rebornCastTime.InvokeFunc();
-                bool cancelForMechanic = rebornCancelMechanic.InvokeFunc() || rebornCancelMechanicAi.InvokeFunc();
-                bool movementRequested = maxCastTime == 0 && rebornMovement.InvokeFunc();
+                if (group.Owner(plugins, function, true) is not { } owner) continue;
+                float maxCastTime = group.CastTime.InvokeFunc();
+                bool cancelForMechanic = group.Cancel.InvokeFunc() || group.CancelAi.InvokeFunc();
+                bool movementRequested = maxCastTime == 0 && group.Moving.InvokeFunc();
                 seconds = RebornCastBudget.Evaluate(maxCastTime, cancelForMechanic, movementRequested);
                 reborn = owner;
                 ProviderName = "Boss Mod Reborn";

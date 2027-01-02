@@ -9,6 +9,8 @@ internal sealed partial class QuickWorldVisit
     private readonly PathfinderTravel pathfinder;
     private PathfinderResult pathfinderReceipt;
     private long pathfinderStable, pathfinderRetry;
+    private readonly record struct Waypoint(uint Area, Vector3 Point, float Range, string Label);
+    private Waypoint? pathfinderWaypoint;
     private bool FollowingPathfinder => pathfinder.Active || pathfinderReceipt != PathfinderResult.None;
 
     private static unsafe bool WorldQueueBusy()
@@ -38,9 +40,18 @@ internal sealed partial class QuickWorldVisit
 
     // Only called after departure preparation. Never replace a native menu,
     // submitted transfer, or a leg already entrusted to SPARROW.
-    private bool TryPathfinder(long now, uint area = 0, Vector3 position = default)
+    private bool TryAlternateWaypoint(long now, uint area, Vector3 point, float range, string label, uint crystal)
     {
-        if (area == 0 ? target.Id == 0 && journey != Trip.House : journey is not (Trip.Inn or Trip.Company))
+        // A missing approach to the city can use a world/plot request. Inside
+        // the ward, keep the selected shard, street or door as the exact goal.
+        if (target.Id != 0 || journey == Trip.House && crystal != 0) return TryPathfinder(now);
+        return TryPathfinder(now, area, point,
+            journey == Trip.House ? new Waypoint(area, point, range, label) : null);
+    }
+
+    private bool TryPathfinder(long now, uint area = 0, Vector3 position = default, Waypoint? waypoint = null)
+    {
+        if (waypoint == null && (area == 0 ? target.Id == 0 && journey != Trip.House : journey is not (Trip.Inn or Trip.Company)))
             return false;
         if (FinishAtHouseDoor()) return true;
         if (pathfinder.Busy || prefs.ManualActions?.Holding == true || flags[ConditionFlag.Casting] ||
@@ -48,20 +59,29 @@ internal sealed partial class QuickWorldVisit
         { End("等待当前操作结束再出发。"); return true; }
 
         // IPC v1 does not accept a per-trip zero-fare or solo-only constraint.
-        if (now < pathfinderRetry || crystals.InParty || prefs.Current.FlagFare == FlagRoute.FreeOnly)
+        var reason = now < pathfinderRetry ? "本次行程失败，改走备用路线" :
+            crystals.InParty ? "组队行程需限制传送" :
+            prefs.Current.FlagFare == FlagRoute.FreeOnly ? "本次行程限免费交通" :
+            !pathfinder.Ready ? "探路者暂不可用" : null;
+        if (reason != null)
+        {
+#if JOURNAL
+            JourneyJournal.Note("旅行备用选路", reason);
+#endif
             return false;
-        if (!pathfinder.Ready) return false;
+        }
 
         PathfinderResult result;
         if (area != 0) result = pathfinder.GoTo(area, position);
         else if (residence is { } house)
         {
             var address = house.Address;
-            // A plot route may finish by the placard. If local walking also
-            // failed, retry only the outdoor doorway on this same subdivision.
-            result = pathfinderRetry != 0 && InDestinationDivision(house)
-                ? pathfinder.GoTo(address.District.Zone, house.Door)
-                : pathfinder.GoToPlot(address.District.Zone, address.Ward, address.Plot,
+            if (InDestinationDivision(house))
+            {
+                waypoint = new(address.District.Zone, house.Door, 3, "住宅门外");
+                result = pathfinder.GoTo(address.District.Zone, house.Door);
+            }
+            else result = pathfinder.GoToPlot(address.District.Zone, address.Ward, address.Plot,
                     player.CurrentWorld.RowId == address.World.Id ? 0u : address.World.Id);
         }
         else result = pathfinder.GoToWorld(target.Id);
@@ -72,11 +92,12 @@ internal sealed partial class QuickWorldVisit
             End("等待探路者释放当前行程。");
             return true;
         }
+        pathfinderWaypoint = waypoint;
         pathfinderReceipt = result;
         deadline = now + 900_000;
         pathfinderStable = 0;
         next = now + 150;
-        var destination = journey switch
+        var destination = waypoint?.Label ?? journey switch
         {
             Trip.Inn => "旅馆前台",
             Trip.Company => barracks ? "军营入口" : "人事负责人",
@@ -138,6 +159,21 @@ internal sealed partial class QuickWorldVisit
         if (residence == null && target.Id != 0 && player.CurrentWorld.RowId == target.Id)
         { Finish($"已确认抵达{target.Name}。"); return; }
         if (FinishAtHouseDoor()) return;
+        if (pathfinderWaypoint is { } leg && player.CurrentWorld.RowId == source &&
+            HouseLegValid() && AtTravelPoint(leg.Area, leg.Point, leg.Range))
+        {
+            pathfinderWaypoint = null;
+            pathfinderReceipt = PathfinderResult.None;
+            pathfinderStable = 0;
+            visitInputs = prefs.ManualActions?.VisitInputs ?? default;
+            requested = stable = now;
+            if (journey != Trip.House) atHub = true;
+            Stage($"已核实抵达{leg.Label}，继续原行程。");
+#if JOURNAL
+            JourneyJournal.Note("探路者分段抵达", leg.Label, source: "TanLuZhe");
+#endif
+            return;
+        }
         if (player.CurrentWorld.RowId == source && journey is Trip.Inn or Trip.Company)
         {
             var desk = InnDesk.For(destinationRoom.Id);
@@ -155,6 +191,25 @@ internal sealed partial class QuickWorldVisit
             }
         }
         if (pathfinderReceipt == PathfinderResult.Arrived && now - pathfinderStable < 3000) return;
+
+        // A successful plot trip can end by the placard, not at the door.
+        // Only request the final approach once, on the verified world/ward/division.
+        if (pathfinderReceipt == PathfinderResult.Arrived && pathfinderWaypoint == null &&
+            residence is { } trip && InDestinationDivision(trip))
+        {
+            if (target.Id != 0) ResumeHouse(now);
+            if (journey != Trip.House) return;
+            // Clear the receipt before the normal controller selects a new
+            // engine. The approach to the door has its own SPARROW priority.
+            pathfinderReceipt = PathfinderResult.None;
+            pathfinderStable = 0;
+            visitInputs = prefs.ManualActions?.VisitInputs ?? default;
+            trip.Step = HouseStep.Ward;
+            trip.SkipStreet = true;
+            requested = now;
+            Stage("已核实住宅分区，继续前往房门外。");
+            return;
+        }
 
         // Release just this attempt. Recovery rechecks the actual world and
         // keeps the original house even if only the world transfer succeeded.

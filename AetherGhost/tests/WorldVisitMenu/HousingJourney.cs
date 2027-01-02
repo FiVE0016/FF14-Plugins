@@ -84,7 +84,15 @@ namespace LocalToolkit
         private readonly CityMenu menu = new();
         private bool Active => target.Id != 0 || journey != Trip.None;
         private string outcome = "";
-        private int legs, requests;
+        private int legs, requests, backups;
+        private readonly List<(ulong, HousingAddress)> history = [];
+        private void RememberAddress(ulong owner, HousingAddress address) => history.Add((owner, address));
+        private bool declineSparrow, declineBackup;
+        private bool TryAlternateWaypoint(long now, uint area, Vector3 point, float range, string label, uint crystal)
+        {
+            backups++;
+            return !declineBackup;
+        }
         private QuickWorldVisit(IDataManager data, VisitWorld world)
         {
             this.data = data;
@@ -117,6 +125,7 @@ namespace LocalToolkit
         private bool TrySparrow(uint zone, Vector3 point, float tolerance, string label, uint crystal)
         {
             legs++;
+            if (declineSparrow) return false;
             if (crystal != 0 && residence!.Address.District.Hub != crystal) throw new InvalidOperationException("目的主城错误");
             client.TerritoryType = zone;
             client.Position = point;
@@ -126,6 +135,23 @@ namespace LocalToolkit
         internal static void Replay(IDataManager api, VisitWorld[] worlds, Action<bool, string> check)
         {
             var server = worlds[0];
+            var refused = new QuickWorldVisit(api, server);
+            refused.RequestHouse(new HousingAddress(server, HousingDistrict.All[0], 31, 1));
+            check(refused.history.Count == 0, "无效地址不写入历史");
+            var route = new QuickWorldVisit(api, server);
+            bool Go(Vector3 point) => route.TryWaypoint(100, 128, point, 2, "目的地", 0);
+            check(Go(Vector3.Zero) && route.legs == 1 && route.backups == 0, "双方可用时仅请求 SPARROW");
+            route.declineSparrow = true;
+            check(Go(Vector3.Zero) && route.legs == 2 && route.backups == 1, "SPARROW 未受理时请求备用");
+            route.declineSparrow = false;
+            route.failedSparrowLeg = (128, Vector3.Zero);
+            check(Go(Vector3.Zero) && route.legs == 2 && route.backups == 2, "失败后同一目的地改用备用");
+            check(Go(Vector3.Zero) && route.legs == 3 && route.backups == 2, "备用只优先一次");
+            route.failedSparrowLeg = (128, Vector3.Zero);
+            check(Go(new(5, 0, 0)) && route.legs == 4 && route.backups == 2, "新路段不沿用失败记录");
+            route.failedSparrowLeg = (128, Vector3.Zero);
+            route.declineBackup = true;
+            check(Go(Vector3.Zero) && route.legs == 5 && route.backups == 3, "备用不可用时仍能恢复 SPARROW");
             foreach (var city in HousingDistrict.All)
             foreach (var plot in new[] { 1, 30, 31, 60 })
             {
@@ -167,6 +193,8 @@ namespace LocalToolkit
                 check(run.HouseLegValid() && run.client.Position == HousingPlots.Entrance(api, city.Zone, plot),
                     "真实地块位置和分区匹配");
                 run.ContinueHouse(28_000);
+                check(run.history.Count == 1 && run.history[0] == (run.player.ContentId, address),
+                    "跨服与后续中转只记录一次受理地址");
                 check(!run.Active && run.outcome.Contains(address.Label) && run.outcome.EndsWith("门外。") &&
                       run.legs == address.Division + 2 && run.requests == 1, "从异服到门外完成且无重复提交");
 
@@ -178,6 +206,8 @@ namespace LocalToolkit
                 run.RequestHouse(address);
                 run.ContinueHouse(100);
                 check(run.requests == 0 && run.menu.Calls == 0 && run.legs == 1, "同服同区直接走向门外");
+                check(run.history.Count == 1 && run.history[0] == (run.player.ContentId, address),
+                    "同服同区也记录完整地址");
                 HousingMenu.Ward = (address.Ward % 30) + 1;
                 check(!run.HouseLegValid(), "区号发生改变时不能继续原路");
                 run.ContinueHouse(300);

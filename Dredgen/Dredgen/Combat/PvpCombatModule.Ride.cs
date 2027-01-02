@@ -167,7 +167,7 @@ internal sealed unsafe partial class PvpCombatModule
         return true;
     }
 
-    // Reborn 7.5.8.39 queues ordinary UseAction(None) requests and returns
+    // Reborn 7.5.8.39 and .40 queue ordinary UseAction(None) requests and return
     // false even on insertion. For our already validated and resolved actions
     // use the same direct execution path as Reborn's ExecuteAction. Never
     // inject an automatic spell into the queue reserved for manual input.

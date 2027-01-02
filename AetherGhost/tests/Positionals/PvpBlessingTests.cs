@@ -13,7 +13,7 @@ internal static class PvpBlessingTests
         const uint blessing = 46744;
         var type = dredgen.GetType("LocalToolkit.PvpBlessingGuard", true)!;
         var field = (FieldInfo?)type.GetMethod("Bind", statics)!.Invoke(null, [boss]);
-        var supported = boss.GetName() is { Name: "BossModReborn", Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 } };
+        var supported = boss.GetName() is { Name: "BossModReborn", Version: { Major: 7, Minor: 5, Build: 8, Revision: 39 or 40 } };
         check((field != null) == supported, "snow blessing requires verified BMR NPC classifier");
         if (field == null) return;
         Type B(string name) => boss.GetType("BossMod." + name, true)!;

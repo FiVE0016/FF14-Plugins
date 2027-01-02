@@ -23,7 +23,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
     private readonly ICallGateSubscriber<bool> questRunning, fieldCombat;
     private readonly ICallGateSubscriber<bool> lifestreamBusy;
     private readonly ICallGateSubscriber<bool> bossAi;
-    private readonly ICallGateSubscriber<bool> rebornNavigating;
+    private readonly ICallGateSubscriber<bool> rebornNavigating, reborn40Navigating, reborn40Enabled;
     private readonly NavigationManager? navigation;
     private volatile bool disposed;
     private volatile string status = "正在检查收刀状态。";
@@ -54,6 +54,8 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
         lifestreamBusy = pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
         bossAi = pi.GetIpcSubscriber<bool>("BossMod.AI.IsEnabled");
         rebornNavigating = pi.GetIpcSubscriber<bool>("BossMod.AI.IsNavigating");
+        reborn40Navigating = pi.GetIpcSubscriber<bool>("BossModReborn.AI.IsNavigating");
+        reborn40Enabled = pi.GetIpcSubscriber<bool>("BossModReborn.AI.IsEnabled");
         this.navigation = navigation;
         movement = new(pi, client, objects, condition, log);
         pause = pi.GetIpcProvider<bool>("LocalToolkit.SheathedAutomation.IsPaused");
@@ -110,7 +112,8 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
             if (Running(questRunning)) return "QST 正在执行任务";
             if (Running(lifestreamBusy)) return "Lifestream 正在旅行";
             if (Running(bossAi)) return "原版 BossMod AI 已启用";
-            if (rebornNavigating.HasFunction && (adapters.RebornControlsMovement() || rebornNavigating.InvokeFunc()))
+            if (Running(reborn40Enabled) || Running(reborn40Navigating) ||
+                rebornNavigating.HasFunction && (adapters.RebornControlsMovement() || rebornNavigating.InvokeFunc()))
                 return "Reborn AI 正在接管移动或等待确认";
             if (Enabled && !((Character*)player.Address)->IsWeaponDrawn && hasManualAttackTarget?.Invoke() != true && !PartyActive())
                 return "收刀暂停中，等待拔刀或手动锁敌";

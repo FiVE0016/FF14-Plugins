@@ -463,6 +463,7 @@ internal sealed unsafe partial class DockManager
             if (IsUnloading()) return;
             var start = Stopwatch.GetTimestamp();
             ApplyMemberVisibility(context);
+            ObserveInventory();
             if (!hidden) DrawWindowMarker();
             resizeTrace.Capture("end", resizeGuard.SuppressedRequests);
             frameStats.AddWork(Stopwatch.GetTimestamp() - start);
