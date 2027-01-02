@@ -6,7 +6,7 @@ namespace Wayfinder;
 
 public sealed partial class Plugin
 {
-    private enum View { Quests, All, Map, Settings, Manual, Records }
+    private enum View { Quests, All, Map, Blacklist, Settings, Manual, Records }
     private View page;
     private int manualTab;
 
@@ -22,9 +22,10 @@ public sealed partial class Plugin
         (View.Quests, "已接任务", "下一步目标与执行方式", "01"),
         (View.All, "全部任务", "角色完成情况与任务检索", "02"),
         (View.Map, "当前地图", "按接取地点查看任务", "03"),
-        (View.Settings, "设置", "对话、交付与行程偏好", "04"),
-        (View.Manual, "使用说明", "入门、版本与插件推荐", "05"),
-        (View.Records, "执行记录", "最近 100 条，最新记录在上方", "06"),
+        (View.Blacklist, "任务黑名单", "查看与管理自动跳过的任务", "04"),
+        (View.Settings, "设置", "对话、交付与行程偏好", "05"),
+        (View.Manual, "使用说明", "入门、版本与插件推荐", "06"),
+        (View.Records, "执行记录", "最近 100 条，最新记录在上方", "07"),
     ];
 
     private static readonly string BuildLabel = "v" + typeof(Plugin).Assembly.GetName().Version;
@@ -71,6 +72,10 @@ public sealed partial class Plugin
                 Stroke(-9, -6, -3, -9); Stroke(-3, -9, 3, -6); Stroke(3, -6, 9, -9);
                 Stroke(-9, 9, -3, 6); Stroke(-3, 6, 3, 9); Stroke(3, 9, 9, 6);
                 Stroke(-9,-6,-9,9); Stroke(-3,-9,-3,6); Stroke(3,-6,3,9); Stroke(9,-9,9,6);
+                break;
+            case View.Blacklist:
+                d.AddCircle(center, em * .45f, ink, 24, weight);
+                Stroke(-6, -6, 6, 6);
                 break;
             case View.Settings:
                 for (var i = -1; i <= 1; ++i)

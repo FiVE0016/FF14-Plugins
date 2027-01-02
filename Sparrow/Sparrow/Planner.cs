@@ -45,6 +45,7 @@ internal sealed class Planner
     private int sampledEdges,rejectedEdges,finishOptions,closeEdges;
     private bool refinedFlight;
     internal string CandidateReport => $"局部探测 {sampledEdges} · 地形未通过 {rejectedEdges} · 到达候选 {finishOptions}"+
+        (RefinedNodes>0?$" · 局部加密 {RefinedNodes} 处（{FineSpacing:F2} 米）":"")+
         (refinedFlight?" · 已复查近处飞行通道":"")+
         (closeEdges>0?$" · 飞行余量偏小候选 {closeEdges}":"")+
         (endpoint==null?"":$" · 采用代价 {endpoint.Cost:F1}（风险 {endpoint.Risk:F1}）")+
@@ -54,6 +55,14 @@ internal sealed class Planner
     internal IReadOnlyList<Vector3> Path { get; private set; } = Array.Empty<Vector3>();
     internal bool Reached { get; private set; }
     internal bool Exhausted => budgetHit;
+    internal bool AllowNearby { get; set; }
+    internal bool Nearby { get; private set; }
+    private Node? nearest;
+    internal int RefinedNodes { get; private set; }
+    internal float LocalSpacing => step;
+    // An open field stays on the large lattice. Only obstructed or uneven
+    // junctions branch onto this nested lattice. All edges still call Probe.
+    internal float FineSpacing => step >= 1 ? step / 5 : step / 2;
     internal string Failure => !hasEdge ? "起点周围未核实可通行路段" :
         budgetHit ? "在搜索上限内未找到通路" : "没有可接近目标的路段";
     internal string Status { get; private set; } = "检查直线路径";
@@ -72,7 +81,7 @@ internal sealed class Planner
         if(mode==TravelMode.Flight && terrain is Terrain air)
             flight=air.Flight(flightArrival?.Goal??destination,flightArrival?.Tolerance??this.tolerance,start);
         this.risk = risk;
-        step = mode == TravelMode.Ground ? 1.25f : 2f;
+        step = mode == TravelMode.Ground ? (terrain as Terrain)?.GroundPitch ?? 1.25f : 2f;
         initialDistance = Vector3.Distance(start, destination);
         // Limit how far a costly local detour has to be solved before it
         // can begin. A clear direct flight can still be solved in one go.
@@ -111,6 +120,7 @@ internal sealed class Planner
         var surface=Surface;
         if(surface!=null) surface.Audit.Begin(start,WaterStage,surface.NeedsBank(destination),surface.MayJump);
         var root = new Node(start, null, 0, 0, initialDistance);
+        if(AllowNearby) ConsiderRest(root);
         foreach (var tick in Straight(root))
             yield return tick;
         if (endpoint == null || endpoint.Risk > 0 || endpoint.Leap || endpoint.Detour>0 || endpoint.Margin>0)
@@ -123,7 +133,7 @@ internal sealed class Planner
             if (widen && direct == null)
             {
                 Status = "上次搜索到达上限，扩大绕行范围";
-                foreach (var tick in Search(root,step*3,1800)) yield return tick;
+                foreach (var tick in Search(root,3.75f,1800)) yield return tick;
             }
             if(surface!=null)
             {
@@ -174,13 +184,23 @@ internal sealed class Planner
                 if (endpoint == null && hasEdge)
                 {
                     Status = "查找绕过远处障碍的通路";
-                    foreach (var tick in Search(root,step*2,1150)) yield return tick;
+                    foreach (var tick in Search(root,2.5f,1150)) yield return tick;
                 }
             }
             if (direct != null && (endpoint == null || (terrain is WaterSurface beach && beach.Bank(direct.Point)
                 ? !beach.Bank(endpoint.Point) || endpoint.Cost+endpoint.Distance>direct.Cost+direct.Distance
                 : PreferDirect(direct,endpoint))))
                 endpoint = direct;
+        }
+        // A pin inside solid scenery may have no reachable center. This
+        // separate receipt is only for a verified reachable dry point. Do
+        // not expand the caller's normal success radius or switch floors.
+        if(AllowNearby && nearest is {} rest && (endpoint==null || !AtGoal(endpoint.Point,endpoint.Distance)) &&
+            terrain is Terrain dry && dry.DryFooting(rest.Point) &&
+            dry.BlockedEdge(rest.Point,destination,out _))
+        {
+            endpoint=rest;
+            Nearby=true;
         }
         if (endpoint == null)
         {
@@ -215,6 +235,9 @@ internal sealed class Planner
             path.Add(chain[next].Point);
             i = next;
         }
+        if (flight is { } field && terrain is Terrain scene && path.Count>1)
+            foreach (var tick in field.BlendClimbs(scene,start,path,risk))
+                yield return tick;
         Path = path;
         Reached = AtGoal(endpoint.Point,endpoint.Distance);
         Status = Reached ? "已找到路线" : "已找到分段路线";
@@ -318,7 +341,10 @@ internal sealed class Planner
     private IEnumerable<byte> Search(Node root,float spacing,int remaining)
     {
         var open = new PriorityQueue<Node, float>();
-        var best = new Dictionary<Cell, float> { [Key(start,spacing)] = 0 };
+        bool adaptive = mode == TravelMode.Ground && terrain is Terrain && spacing == step;
+        float lattice = adaptive ? FineSpacing : spacing;
+        int refineBudget = 224;
+        var best = new Dictionary<Cell, float> { [Key(start,lattice)] = 0 };
         open.Enqueue(root, 0);
         Node? closest = null, shore = null;
         var water = terrain as WaterSurface;
@@ -331,7 +357,7 @@ internal sealed class Planner
             if (endpoint != null && endpoint.Cost <= priority)
                 break;
             if (needLand && shore != null && priority > shore.Cost + 1.2f*shore.Distance + 2) break;
-            if (node.Cost > best[Key(node.Point,spacing)])
+            if (node.Cost > best[Key(node.Point,lattice)])
             {
                 yield return 0;
                 continue;
@@ -369,44 +395,58 @@ internal sealed class Planner
                 if (edge != null && AtGoal(edge.Point,edge.Distance)) ConsiderGoal(edge);
             }
 
-            for (int y = ground ? 0 : -1; y <= (ground ? 0 : 1); y++)
-            for (int x = -1; x <= 1; x++)
-            for (int z = -1; z <= 1; z++)
+            bool intricate = blocked;
+            for (int pass = 0; pass < 2; pass++)
             {
-                if (x == 0 && y == 0 && z == 0)
-                    continue;
-                var target = node.Point + new Vector3(x, y, z) * spacing;
-                // On the ground another floor may exist at the same X/Z, so get its
-                // actual height before checking the cost map.
-                if ((!ground || water!=null) && best.TryGetValue(Key(target,spacing), out float known) &&
-                    known <= node.Cost + Vector3.Distance(node.Point, target)*(1+(flight?.KnownPenalty(target)??0)))
-                    continue;
-                var next = Probe(node, target);
-                yield return 0;
-                if (next == null)
-                    continue;
-                if (AtGoal(next.Point,next.Distance))
+                if (pass == 1)
                 {
-                    ConsiderGoal(next);
-                    continue;
+                    if (!adaptive || !intricate || refineBudget-- <= 0) break;
+                    ++RefinedNodes;
                 }
-                if (water!=null && water.Bank(next.Point))
+                float stride = pass == 0 ? spacing : lattice;
+                for (int y = ground ? 0 : -1; y <= (ground ? 0 : 1); y++)
+                for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
                 {
-                    // The usable beach can be farther from the destination
-                    // than the nearest point against a retaining wall.
-                    if (shore==null || next.Cost+next.Distance < shore.Cost+shore.Distance)
+                    if (x == 0 && y == 0 && z == 0)
+                        continue;
+                    var target = node.Point + new Vector3(x, y, z) * stride;
+                    // On the ground another floor may exist at the same X/Z, so get its
+                    // actual height before checking the cost map.
+                    if ((!ground || water!=null) && best.TryGetValue(Key(target,lattice), out float known) &&
+                        known <= node.Cost + Vector3.Distance(node.Point, target)*(1+(flight?.KnownPenalty(target)??0)))
+                        continue;
+                    var next = Probe(node, target);
+                    yield return 0;
+                    if (next == null)
                     {
-                        if(shore!=null) Replaced(shore);
-                        shore=next;
+                        intricate = true;
+                        continue;
                     }
-                    else Replaced(next);
-                    continue;
+                    if (Math.Abs(next.Point.Y-node.Point.Y) > .16f) intricate = true;
+                    if (AtGoal(next.Point,next.Distance))
+                    {
+                        ConsiderGoal(next);
+                        continue;
+                    }
+                    if (water!=null && water.Bank(next.Point))
+                    {
+                        // The usable beach can be farther from the destination
+                        // than the nearest point against a retaining wall.
+                        if (shore==null || next.Cost+next.Distance < shore.Cost+shore.Distance)
+                        {
+                            if(shore!=null) Replaced(shore);
+                            shore=next;
+                        }
+                        else Replaced(next);
+                        continue;
+                    }
+                    var cell = Key(next.Point,lattice);
+                    if (best.TryGetValue(cell, out known) && known <= next.Cost + 0.001f)
+                        continue;
+                    best[cell] = next.Cost;
+                    open.Enqueue(next, next.Cost + 1.2f * Math.Max(0, next.Distance - tolerance));
                 }
-                var cell = Key(next.Point,spacing);
-                if (best.TryGetValue(cell, out known) && known <= next.Cost + 0.001f)
-                    continue;
-                best[cell] = next.Cost;
-                open.Enqueue(next, next.Cost + 1.2f * Math.Max(0, next.Distance - tolerance));
             }
         }
         budgetHit |= remaining < 0;
@@ -471,7 +511,19 @@ internal sealed class Planner
         if(margin>0) closeEdges++;
 #endif
         hasEdge = true;
-        return new Node(point, parent, cost, parent.Risk + penalty,remaining,leap,detour,parent.Margin+margin);
+        var child = new Node(point, parent, cost, parent.Risk + penalty,remaining,leap,detour,parent.Margin+margin);
+        if(AllowNearby) ConsiderRest(child);
+        return child;
+    }
+
+    private void ConsiderRest(Node node)
+    {
+        if(mode!=TravelMode.Ground || terrain is not Terrain || node.Distance<=tolerance ||
+            node.Distance>4.65f || Math.Abs(node.Point.Y-destination.Y)>.85f ||
+            node.Risk>.001f || !float.IsFinite(node.Distance)) return;
+        if(nearest==null || node.Distance<nearest.Distance-.01f ||
+            Math.Abs(node.Distance-nearest.Distance)<=.01f && node.Cost<nearest.Cost)
+            nearest=node;
     }
 
     private Cell Key(Vector3 point,float spacing)

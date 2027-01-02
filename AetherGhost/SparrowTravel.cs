@@ -40,7 +40,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
         return plan.Resolve() ? plan : null;
     }
 
-    internal enum Result { Pending, Teleported, Arrived, Stopped, Unavailable }
+    internal enum Result { Pending, Teleported, Arrived, Stopped, Unavailable, SafeStop }
 
     // A local Telepo leg may shorten a walk, or connect otherwise
     // disconnected zones. SPARROW starts walking at the actual landing.
@@ -61,6 +61,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
         internal bool Transferring => sent != 0 && quote != null;
         internal uint PendingTerritory => Transferring ? quote!.Territory : 0u;
         internal bool Moving => ticket != 0;
+        internal float ArrivalRadius => flight || mode == FlagMode.Dive ? FlagRoute.SpatialRadius : tolerance;
         internal bool EnteredDestination(uint area) => flag && origin != zone && area == zone &&
             (ticket != 0 || Transferring && quote?.Territory == zone);
         internal bool LocalWalkFailed { get; private set; }
@@ -131,10 +132,13 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
                     2 => "返回抵达，区域不符",
                     3 => "路线失败",
                     4 => "路线取消",
+                    5 when flag => "返回就近安全点，复核落点",
                     _ => "状态未知",
                 }, phase != 2 || area != zone);
 #endif
                 if (phase == 2 && area == zone) return Result.Arrived;
+                if (phase == 5 && flag && mode != FlagMode.Dive && tolerance <= FlagRoute.Radius)
+                    return Result.SafeStop;
                 if (phase == 3 && mode == FlagMode.Auto && flight && !airborne && !swimming && area == zone &&
                     !blocked && !crystals.ConfirmPending &&
                     ride?.GroundSafe == true && engines.CanSubmit(NavigationEngine.Sparrow))

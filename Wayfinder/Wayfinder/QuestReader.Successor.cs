@@ -9,13 +9,15 @@ internal sealed unsafe partial class QuestCatalog
     // published snapshot, never the next scan's partially refreshed done set.
     internal CatalogQuest? Successor(uint completedId, QuestEntry[] journal, Vector3 player, ushort current,
         IReadOnlySet<uint>? skip = null, bool skipWeapons = false) =>
-        Ready ? FindSuccessor(entries, ForAutomation(skipWeapons), completedId, journal, player, current, skip, series, publishedDone) : null;
+        Ready ? FindSuccessor(entries, Candidates(skipWeapons), completedId, journal, player, current,
+            skip, series, publishedDone, blacklist) : null;
 
     internal static CatalogQuest? FindSuccessor(Dictionary<uint, Entry> source, CatalogQuest[] snapshot,
         uint completedId, QuestEntry[] journal, Vector3 player, ushort current, IReadOnlySet<uint>? skip = null,
-        QuestSeries? series = null, HashSet<uint>? completed = null)
+        QuestSeries? series = null, HashSet<uint>? completed = null, IReadOnlySet<uint>? blacklist = null)
     {
-        if (current == 0 || !Expedition.Valid(player) || !source.TryGetValue(completedId, out var prior) ||
+        if (current == 0 || blacklist?.Contains(completedId) == true ||
+            !Expedition.Valid(player) || !source.TryGetValue(completedId, out var prior) ||
             journal.Any(q => q.Id == completedId)) return null;
         var rows = snapshot.ToDictionary(q => q.Id);
         if (rows.GetValueOrDefault(completedId) is not { Completed: true, Accepted: false }) return null;
@@ -48,8 +50,9 @@ internal sealed unsafe partial class QuestCatalog
             var rank = Series(prior.Row, row, series);
             if (rank == 0) continue;
             // A newly unlocked side activity must not replace a locked main
-            // story step in the same journal category.
+            // story step in the same journal category, even if blacklisted.
             if (rank >= 100) hasChapter = true;
+            if (blacklist?.Contains(item.Id) == true) continue;
             if (Eligible(item, row)) choices.Add((item, rank));
             else if (item.Status == QuestStatus.Prerequisite && MissingRequired(row)) pending.Enqueue(row);
         }
@@ -73,7 +76,8 @@ internal sealed unsafe partial class QuestCatalog
             foreach (var id in required)
             {
                 if (id == 0 || finished.Contains(id) || !visited.Add(id) || skip?.Contains(id) == true ||
-                    !rows.TryGetValue(id, out var item) || item.Repeatable || !source.TryGetValue(id, out var step))
+                    blacklist?.Contains(id) == true || !rows.TryGetValue(id, out var item) ||
+                    item.Repeatable || !source.TryGetValue(id, out var step))
                     continue;
                 var row = step.Row;
                 if (row.JournalGenre.RowId == 0 || row.JournalGenre.RowId != prior.Row.JournalGenre.RowId ||

@@ -520,6 +520,52 @@ Run("failed gate selection and cooldown",() =>
     frame.Run(120000);
     Check(hops(134,135) == 1 && exit(135).Item3 == 2464048,"blocked exit expires");
 });
+Run("flight endpoint handoff", () => FlightApproachChecks.Run(api, frame, flags, objects, Reset, Check));
+Run("flight streaming replay",() =>
+{
+    foreach (var cause in new[]{"resume", "missing", "manual", "stop", "combat", "sideways", "timeout"})
+    {
+        Reset();
+        flags[ConditionFlag.Mounted] = flags[ConditionFlag.InFlight] = true;
+        me.Position = new(0, 10, 0);
+        Drive.ReplaySpeed = 20;
+        var id = start(me.Position + x*96, .55f, (int)TravelMode.Flight);
+        Advance(() => driving(id));
+        // Replay short counter pulses at cruising speed on a clear corridor.
+        // Start at the beginning of a validated leg, not within its braking margin.
+        for (int n = 0; n < 100 && Vector3.Distance(me.Position,Drive.LastTarget) < 5.4f; ++n)
+            frame.Run(16);
+        var pos = me.Position;
+        int before = Drive.Writes;
+        int replans = sp.Replans;
+        Scene.Current = SceneState.Streaming;
+        frame.Run(16);
+        Check(driving(id) && Drive.Writes == before, "short pulse retains only the checked aim");
+        switch (cause)
+        {
+            case "manual": Drive.ManualInput = true; break;
+            case "stop": Check(stop(id), "flight stop during pulse"); break;
+            case "missing": Scene.Current = SceneState.Missing; break;
+            case "combat": flags[ConditionFlag.InCombat] = true; break;
+            case "sideways": me.Position += 3*Vector3.UnitZ; break;
+            case "timeout": frame.Run(181); break;
+            case "resume":
+                for (int i=0; i<6; ++i) frame.Run(16);
+                Check(driving(id) && Drive.Writes == before && me.Position.X > pos.X+1.8f,
+                    "a 100 ms pulse does not brake or issue a new command");
+                Scene.Current = SceneState.Ready;
+                frame.Run(16);
+                Check(driving(id) && Drive.Writes > before && sp.Replans == replans,
+                    "recheck forward geometry without discarding the flight");
+                Check(stop(id),"stop resumed route");
+                continue;
+        }
+        frame.Run(16);
+        Check(!driving(id) && Drive.Writes == before, "no stale flight steering on "+cause);
+        flags[ConditionFlag.InCombat] = false;
+        if (busy()) Check(stop(id),"release streaming test");
+    }
+});
 Run("ground streaming replay",() =>
 {
     Reset();
@@ -994,6 +1040,32 @@ Run("closed road remains blocked even after wider sampling",() =>
         Check(state(id) == 3 && writes == Drive.Writes,"no invented passage or movement through closed wall");
     }
 });
+Run("flag precision distinguishes a dry stopping point from arrival",() =>
+{
+    Reset();
+    Local("stop");
+    var id=travel(client.TerritoryType,x*6,1,true);
+    Advance(()=>!busy(),1200);
+    Check(id!=0 && state(id)==2 && Vector3.Distance(me.Position,x*6)<=1,"walk to one metre");
+    Reset();
+    Local("stop");
+    Scene.Wall=500;
+    id=travel(client.TerritoryType,x*3,1,true);
+    Advance(()=>!busy(),1600);
+    Check(id!=0 && state(id)==5 && me.Position.X is >0 and <.8f && !driving(id),
+        "blocked pin uses nearest confirmed reachable side");
+    var ended=id;
+    var before=Drive.Writes;
+    frame.Run(300);
+    Check(!busy() && Drive.Writes==before && state(ended)==5,"safe point stops without reissuing navigation");
+    Reset();
+    Local("stop");
+    Scene.Wall=500;
+    id=travel(client.TerritoryType,x*3,1,false);
+    Advance(()=>!busy(),1600);
+    Check(state(id)==3,"ordinary destinations never accept a substitute");
+    Reset();
+});
 Run("flag flight checks take-off and waits for grounded receipt",() =>
 {
     Reset();
@@ -1060,6 +1132,38 @@ Run("flag flight rejects unsafe or interrupted landings",() =>
         frame.Run(1200);
         Check(Drive.Writes==writes && !busy(),"no repeat movement after "+scenario);
     }
+});
+Run("flag glide starts before the pad and preserves the original ticket",() =>
+{
+    var fly=api.Get<Func<Vector2,ulong>>("FlyFlag");
+    foreach(var action in new[]{"land","manual","wall","lost floor"})
+    {
+        Reset();
+        flags[ConditionFlag.Mounted]=flags[ConditionFlag.InFlight]=true;
+        me.Position=new(-10,5,0);
+        var id=fly(Vector2.Zero);
+        Check(id>0,"accepted flag");
+        Advance(()=>sp.Status.Contains("提前缓降") || !busy(),40);
+        Check(sp.Status.Contains("提前缓降") && state(id)==1 && driving(id) && me.Position.X< -6,
+            "airborne descent starts before overflying the pad");
+        if(action=="land")
+        {
+            Advance(()=>Drive.LastTarget.Y<0 || !busy(),80);
+            Check(state(id)==1 && Math.Abs(me.Position.X)<1.2f,"at verified pad, still airborne");
+            me.Position=Vector3.Zero;
+            flags[ConditionFlag.InFlight]=false;
+            Advance(()=>!busy(),10);
+            Check(state(id)==2 && !driving(id),"dry touchdown on same ticket");
+            continue;
+        }
+        if(action=="manual") Drive.ManualInput=true;
+        if(action=="wall") Scene.Blocked=true;
+        if(action=="lost floor") Scene.Floor=-5;
+        frame.Run();
+        Check(!driving(id) && state(id)==(action=="manual"?4:action=="wall"?1:3),
+            "glide interruption "+action);
+    }
+    Reset();
 });
 Run("checked corner before switching to next segment",() =>
 {

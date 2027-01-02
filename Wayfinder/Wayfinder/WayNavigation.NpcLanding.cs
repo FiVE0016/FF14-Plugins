@@ -6,6 +6,13 @@ namespace Wayfinder;
 internal sealed class NpcLanding(RecoveryPolicy.Scope scope, Objective goal)
 {
     internal const float Tolerance = .55f;
+    internal const float ApproachRadius = 36f;
+    internal const float PreviewRadius = 64f;
+
+    internal static bool CanPreview(float distance2, bool flying, bool sparrowFlight) =>
+        flying && sparrowFlight && distance2 > ApproachRadius * ApproachRadius &&
+        distance2 <= PreviewRadius * PreviewRadius;
+
     private const float Hover = 1.55f;
     private const float Layer = 1.25f;
     private const int Directions = 12;
@@ -18,7 +25,39 @@ internal sealed class NpcLanding(RecoveryPolicy.Scope scope, Objective goal)
     internal Vector3? Floor { get; private set; }
     internal Vector3 Aim => Floor is { } floor ? floor + Vector3.UnitY * Hover : default;
     internal int Failures { get; private set; }
-    internal bool Exhausted => Floor == null && (Failures >= Limit || next >= Directions * 3);
+    internal long LastRejected { get; private set; }
+    private int walkRetries;
+    private Task<Vector3[]>? pendingPads;
+    private long requestedAt;
+    private Vector3[] pads = [];
+    private int padIndex;
+    internal bool WalkIn { get; private set; }
+    internal bool Exhausted => Floor == null && (Failures >= Limit ||
+        (WalkIn ? pendingPads == null && padIndex >= pads.Length && next >= Directions * 3 : next >= Directions * 3));
+
+    internal void BeginWalkIn(Task<Vector3[]>? options, long now)
+    {
+        if (WalkIn) return;
+        WalkIn = true;
+        Floor = null;
+        next = 0;
+        pendingPads = options;
+        requestedAt = now;
+    }
+
+    internal bool WaitingForPads(long now)
+    {
+        if (pendingPads is not { } job) return false;
+        if (!job.IsCompleted && now - requestedAt < 600) return true;
+        if (job.IsCompletedSuccessfully) pads = job.Result ?? [];
+        else if (job.IsFaulted) _ = job.Exception;
+        pendingPads = null;
+        return false;
+    }
+
+    internal bool AtPad(Vector3 player) => WalkIn && Floor is { } floor && Expedition.Valid(player) &&
+        Horizontal2(player, floor) <= 1.5f * 1.5f && MathF.Abs(player.Y - floor.Y) <= 1 &&
+        MathF.Abs(player.Y - goal.Position.Y) <= 1.65f;
 
     internal static bool Scenery(Objective target) =>
         target is { Kind: GoalKind.Interact, DataId: >= 2000000 and < 3000000, GateTo: 0,
@@ -49,25 +88,39 @@ internal sealed class NpcLanding(RecoveryPolicy.Scope scope, Objective goal)
     {
         if (Floor.HasValue) return true;
         if (!Applies(goal) || !Expedition.Valid(player)) return false;
+        if (pendingPads != null) return false;
         if (next == 0)
         {
             // When approaching from below, cross the lip instead of dropping back down its near side.
             var d = player - goal.Position;
             initialAngle = MathF.Atan2(d.Z, d.X) + (d.Y < -Layer ? MathF.PI : 0);
         }
-        ReadOnlySpan<float> rings = [1.65f, 2.30f, .95f];
+        // Prefer mesh-connected approaches. When the indoor floor is missing
+        // from the atlas, sample outside on the actual actor's layer instead.
+        ReadOnlySpan<float> rings = WalkIn ? [5f, 9f, 15f] : [1.65f, 2.30f, .95f];
         ReadOnlySpan<int> turns = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
         for (int budget = 4; budget > 0 && !Exhausted;)
         {
-            var index = next++;
-            var ring = index / Directions;
-            float angle = initialAngle + (turns[index % Directions] + ring * .5f) * (MathF.Tau / Directions);
-            var p = goal.Position + new Vector3(MathF.Cos(angle), 0, MathF.Sin(angle)) * rings[ring];
+            Vector3 p;
+            bool suggested = WalkIn && padIndex < pads.Length;
+            if (suggested)
+            {
+                p = pads[padIndex++];
+                if (!Expedition.Valid(p) || Horizontal2(p, goal.Position) is < 12.25f or > 400 ||
+                    MathF.Abs(p.Y - goal.Position.Y) > Layer) continue;
+            }
+            else
+            {
+                var index = next++;
+                var ring = index / Directions;
+                float angle = initialAngle + (turns[index % Directions] + ring * .5f) * (MathF.Tau / Directions);
+                p = goal.Position + new Vector3(MathF.Cos(angle), 0, MathF.Sin(angle)) * rings[ring];
+            }
             if (rejected.Exists(old => Horizontal2(old, p) < 1.30f * 1.30f) ||
                 player.Y < goal.Position.Y - 2 && Horizontal2(player, p) < 1) continue;
             budget--;
             var hit = probe(p, goal.Position);
-            if (!Supported(p, hit)) continue;
+            if (!Supported(p, hit) || suggested && MathF.Abs(hit!.Value.Y - p.Y) > .6f) continue;
             Floor = hit;
             return true;
         }
@@ -84,14 +137,39 @@ internal sealed class NpcLanding(RecoveryPolicy.Scope scope, Objective goal)
         return Supported(here, hit) && Math.Abs(hit!.Value.Y - floor.Y) <= .65f;
     }
 
-    internal bool Reached(Vector3 player, bool canInteract) =>
-        canInteract && Floor is { } floor && Expedition.Valid(player) &&
+    internal bool Reached(Vector3 player, bool canInteract) => canInteract && OnFloor(player);
+
+    internal bool OnFloor(Vector3 player) =>
+        Floor is { } floor && Expedition.Valid(player) &&
         Math.Abs(player.Y - floor.Y) <= 1 && Math.Abs(player.Y - goal.Position.Y) <= 1.65f &&
         Vector3.DistanceSquared(player, goal.Position) <= 3.5f * 3.5f;
+
+    // After touchdown use only a different, mesh-connected approach. Ordinary
+    // fallback samples have no evidence of a path into the same room.
+    internal Vector3? OtherEntrance(Vector3 here, Func<Vector3, Vector3, Vector3?> probe)
+    {
+        if (!WalkIn || Floor is not { } old || !Expedition.Valid(here)) return null;
+        Reject(null);
+        if (walkRetries >= 2 || Failures >= Limit) return null;
+        while (padIndex < pads.Length)
+        {
+            var p = pads[padIndex++];
+            if (!Expedition.Valid(p) || Horizontal2(p, goal.Position) is < 12.25f or > 400 ||
+                MathF.Abs(p.Y - goal.Position.Y) > Layer || Horizontal2(here, p) < 9 ||
+                Horizontal2(old, p) < 16 || rejected.Exists(x => Horizontal2(x, p) < 16)) continue;
+            var floor = probe(p, goal.Position);
+            if (!Supported(p, floor) || MathF.Abs(floor!.Value.Y - p.Y) > .6f) continue;
+            ++walkRetries;
+            Floor = floor;
+            return floor;
+        }
+        return null;
+    }
 
     internal void Reject(Vector3? actual)
     {
         if (Floor is not { } planned) return;
+        LastRejected = Environment.TickCount64;
         rejected.Add(planned);
         if (actual is { } p && Expedition.Valid(p)) rejected.Add(p);
         Floor = null;

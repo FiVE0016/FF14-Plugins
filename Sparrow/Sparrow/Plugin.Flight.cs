@@ -18,15 +18,20 @@ public sealed partial class Plugin
         return spatial;
     }
 
-    private bool Retarget(ulong id,Vector3 point)
+    private bool Retarget(ulong id,Vector3 point) =>
+        CanRetarget(id,point,out var here) && ChangeEndpoint(here,point,Environment.TickCount64);
+
+    private bool CanRetarget(ulong id,Vector3 point,out Vector3 here)
     {
+        here=default;
         if (!framework.IsInFrameworkUpdateThread || !Ready || !external || id==0 || id!=ticket ||
             preview || trip!=null || boundGround || shortPvp || directSlide || personal!=null ||
             route is not { State:Phase.Active } leg || !Stable || !scene.Ready || drive.Manual ||
             client.TerritoryType!=zone || client.Instance!=instance || !Valid(point) ||
             objects.LocalPlayer is not { IsDead:false } me || me.GameObjectId!=actor ||
             !Valid(me.Position) || Natural!=leg.Mode || PathfinderHold()!=null) return false;
-        return ChangeEndpoint(me.Position,point,Environment.TickCount64);
+        here=me.Position;
+        return true;
     }
 
     private bool ChangeEndpoint(Vector3 here,Vector3 point,long now)
@@ -180,11 +185,42 @@ public sealed partial class Plugin
                 else Finish(Phase.Failed,"未在预定地面着陆，停止飞行导航");
                 return true;
             }
-            if (plan.Stage==AirTransfer.Step.Approach) return false;
-            if (now-plan.Since>3500 || VerifyPad(plan.Pad) is not { } foot ||
-                !terrain.Clear(position,foot,TravelMode.Flight) || risk.Cost(position,foot)>.001f)
+            Vector3 aim;
+            if (plan.Stage==AirTransfer.Step.Approach)
+            {
+                if (!plan.CanGlide(position,now) ||
+                    route.Aim is { } heading && Vector3.Dot(heading-position,plan.Pad-position)<=0 ||
+                    VerifyPad(plan.Pad) is not { } pad ||
+                    !plan.BeginGlide(position,pad,terrain,spatial.Apply(risk,now),now,out aim))
+                    return false;
+                // Replace only the airborne leg. The ticket, dry landing
+                // receipt and original ground destination stay unchanged.
+                TransferLeg(plan.Pad,.3f,TravelMode.Flight,now,"下滑通道已核实，提前缓降");
+            }
+            else if (now-plan.Since>3500 || VerifyPad(plan.Pad) is not { } foot)
+            {
                 SelectPad(plan,now);
-            else if (!drive.Aim(position,foot-Vector3.UnitY*.18f,TravelMode.Flight))
+                return true;
+            }
+            else if (plan.Gliding)
+            {
+                if (!plan.GuideGlide(position,foot,terrain,risk,out aim))
+                {
+                    plan.AbandonGlide();
+                    TransferLeg(plan.Pad+AirTransfer.Hover,.5f,TravelMode.Flight,now,"下滑通道变化，恢复原进场路线");
+                    return true;
+                }
+            }
+            else
+            {
+                if (!terrain.Clear(position,foot,TravelMode.Flight) || !(risk.Cost(position,foot)<=.001f))
+                {
+                    SelectPad(plan,now);
+                    return true;
+                }
+                aim=foot-Vector3.UnitY*.18f;
+            }
+            if (!drive.Aim(position,aim,TravelMode.Flight))
                 Finish(drive.Manual?Phase.Cancelled:Phase.Failed,drive.Status);
             return true;
         }

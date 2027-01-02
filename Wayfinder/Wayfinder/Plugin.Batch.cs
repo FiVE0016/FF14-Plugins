@@ -50,15 +50,16 @@ public sealed partial class Plugin
 
     private void BeginBatch(IEnumerable<QuestEntry> items, bool map)
     {
-        var candidates=items.ToArray();
+        var candidates = items.ToArray();
         var queue = new AcceptedBatch(map ? sweep?.Owner ?? 0 : journalOwner,
-            candidates.Where(item=>!SkipWeapon(item.Id)), map);
+            candidates.Where(item => !SkipAutomation(item.Id)), map);
         if (queue.Total == 0)
         {
             if (map) MapBatchFinished([]);
             else
             {
-                hint = candidates.Length==0 ? "当前筛选范围内没有已接任务。" : WeaponHint;
+                hint = candidates.Length == 0 ? "当前筛选范围内没有已接任务。" :
+                    candidates.Any(q => IsBlacklisted(q.Id)) ? "排除黑名单和已跳过的任务后，没有可执行的任务。" : WeaponHint;
                 hintUntil = Environment.TickCount64 + 4000;
             }
             return;
@@ -212,6 +213,13 @@ public sealed partial class Plugin
 #if JOURNAL
             WayJournal.Note("调整复核顺序", $"优先任务 {queue.Current.Id}");
 #endif
+        }
+        // The user can edit the blacklist while a previous task is running.
+        // Recheck the actual item after retry ordering, before any hand-off.
+        if (IsBlacklisted(queue.Current.Id))
+        {
+            FinishBatchItem(now, false, "已加入任务黑名单。", skipRetry: true);
+            return true;
         }
         var item = snapshot.FirstOrDefault(q => q.Id == queue.Current.Id);
         if (item == null || reader.ReadProgress(item) == 0)

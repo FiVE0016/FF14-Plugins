@@ -14,6 +14,57 @@ public sealed partial class Plugin
 
 internal static class RecordingChecks
 {
+    private static void ReplayChecks(Action<bool,string> check)
+    {
+        var p=new Vector3(4,0,8);
+        var edge=new RoadEvidence(3,1500,p+Vector3.UnitX);
+        var first=new ReplayFrame(0,p,p+Vector3.UnitX*10,p+Vector3.UnitX,-1,0,"地面",
+            Motion.Steering,"沿本区完整路线前进","",false,null,null,0,0,0,"SPARROW");
+        var hit=first with {Ms=100,Block=p,Edge=edge,Status="现场绕过障碍",Alert=true,Replans=1};
+        var step=hit with {Ms=300,Replans=2,Edge=null};
+        var high=first with {Position=p+Vector3.UnitY*3,Ms=450,GroundY=2,Replans=2};
+        var tape=new ReplayTape(Guid.NewGuid().ToString("N"),10000,17,"测试","到达",true,
+            [first,hit,step,high,high with {Ms=750},high with {Ms=1060}],[]);
+        var sites=ReplayAnalysis.Scan([tape]);
+        check(sites.Length==2 && sites[0].Blocks==2 && sites[0].Replans==2 &&
+            sites[0].Disagreements==2 && sites[1].Levels==1,"group repeated impacts, separate floors and debounce level alerts");
+        var old=tape with {Frames=[first,hit with {Edge=null}]};
+        check(old.Usable() && ReplayAnalysis.Scan([old]).Single().Disagreements==1 &&
+            RoadHistory.Past([old]).Length==0,"legacy incidents are diagnostic only");
+        check(!RoadHistory.Read(17,"t",1,hit with {Source="玩家输入"}).HasValue &&
+            !RoadHistory.Read(17,"t",1,hit with {Threats=1}).HasValue &&
+            !RoadHistory.Read(17,"t",1,hit with {Flags=Motion.Loading}).HasValue &&
+            !RoadHistory.Read(17,"t",1,hit with {Flags=Motion.Swim}).HasValue &&
+            !RoadHistory.Read(17,"t",1,hit with {Flags=Motion.Fixed}).HasValue,"no manual, transient or untrusted hints");
+        var mark=RoadHistory.Past([tape]).Single();
+        var history=new RoadHistory();
+        history.Remember(mark,40000,0);
+        history.Remember(mark with {Time=35000},40000,0);
+        check(history.Count==1 && history.Review(mark.Place,p,40000,(_,_)=>true).Length==0,
+            "same run does not corroborate itself");
+        var repeat=mark with {Id="another",Time=35000};
+        history.Remember(repeat,40000,0);
+        check(history.Review(mark.Place with { Instance=4 },p,40000,(_,_)=>true).Length==0 &&
+            history.Review(mark.Place with { Mesh=1700 },p,40000,(_,_)=>true).Length==0 &&
+            history.Review(mark.Place,p+Vector3.UnitY*5,40000,(_,_)=>true).Length==0,
+            "instance, scene and height separation");
+        check(history.Review(mark.Place,p,40000,(_,_)=>false).Length==0,"live clearance wins");
+        var hints=history.Review(mark.Place,p,40000,(_,_)=>true);
+        check(hints.Length==1 && hints[0].Cost is >0 and <15,"finite cost after corroboration");
+        var memory=new Obstacles();
+        memory.SetHints(17,3,40000,hints);
+        memory.Bind(1,1,17,3,p,40000);
+        var risk=memory.Apply(ThreatMap.Empty,40000);
+        var beyond=p+Vector3.UnitX;
+        check(risk.Cost(p,beyond)>0 && risk.Cost(beyond,p)==0 && risk.Cost(p+Vector3.UnitY*2,beyond+Vector3.UnitY*2)==0 &&
+            memory.Apply(ThreatMap.Empty,40000,true).Cost(p,beyond)==0 && memory.Apply(ThreatMap.Empty,42500).Cost(p,beyond)==0,
+            "advice expires, affects one direction and one layer, never swimming");
+        check(history.Review(mark.Place,p,900000,(_,_)=>true).Single().Cost<hints[0].Cost &&
+            history.Review(mark.Place,p,4000000,(_,_)=>true).Length==0,"decay and expiry");
+        history.Remember(mark,40000,39000);
+        check(history.Count==0,"manual clearing survives a reload");
+    }
+
     internal static async Task<int> Run(string output,bool signalsOnly=false)
     {
         string dir=Path.Combine(output,Guid.NewGuid().ToString("N"));
@@ -97,6 +148,7 @@ internal static class RecordingChecks
         saved=await store.LoadAsync();
         Check(saved.Length==16 && saved.Any(t=>t.Id==tape.Id) && saved[0].UtcMs==tape.UtcMs+17 &&
             File.Exists(Path.Combine(dir,"keep.sgr")),"rotation retains incidents, newest first, ignores unrelated files");
+        ReplayChecks(Check);
         Console.WriteLine($"PASS {count} recording checks");
         return 0;
     }

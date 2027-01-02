@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
 
 namespace Sparrow;
 
@@ -10,6 +11,116 @@ public sealed partial class Plugin
     private int replayIndex;
     private bool focusedReplay=true;
     private int playMs;
+    private bool analysing;
+    private Task<ReplayAnalysis.Site[]>? analysis;
+    private readonly RoadHistory roads=new();
+    private Task<RoadHistory.Sample[]>? restoreRoads;
+    private bool learnedEnabled,startedRoads;
+    private long nextReview;
+    private int confirmedRoads;
+
+    private void ClearCorrections(long now)
+    {
+        roads.Clear();
+        settings.CorrectionsClearedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        savedAt=now+350;
+        confirmedRoads=0;
+        obstacles.SetHints(0,0,now,[]);
+    }
+
+    // Loading and inspecting old recordings never steers a character. All
+    // scene queries stay on the framework thread and recheck the live layer.
+    partial void UpdateCorrections(long now)
+    {
+        try
+        {
+            if(!settings.RecordRoutes)
+            {
+                if(learnedEnabled) ClearCorrections(now);
+                learnedEnabled=false;
+                return;
+            }
+            learnedEnabled=true;
+            if(!Stable || client.IsPvP) return;
+            if(!startedRoads && OpenArchive() is {} store)
+            {
+                startedRoads=true;
+                var request=store.LoadAsync();
+                restoreRoads=Task.Run(async ()=>RoadHistory.Past(await request.ConfigureAwait(false)));
+            }
+            if(restoreRoads is {IsCompleted:true} job)
+            {
+                restoreRoads=null;
+                if(job.IsCompletedSuccessfully)
+                {
+                    var utc=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    foreach(var mark in job.Result) roads.Remember(mark,utc,settings.CorrectionsClearedAt);
+                }
+                else _=job.Exception;
+            }
+            if(recording is {Any:true} recorder && recorder.Evidence is {} item)
+                roads.Remember(item,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),settings.CorrectionsClearedAt);
+            if(roads.Count==0 || now<nextReview) return;
+            nextReview=now+900;
+            confirmedRoads=0;
+            uint area=client.TerritoryType,copy=client.Instance;
+            if(area==0 || atlasZone!=area || atlas==null || !scene.Ready || flags[ConditionFlag.InCombat] ||
+                objects.LocalPlayer is not {IsDead:false} player)
+            {
+                obstacles.SetHints(0,0,now,[]);
+                return;
+            }
+            var verified=roads.Review(new(area,copy,atlas.Count),player.Position,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                (from,to)=>terrain.DryFooting(from) && terrain.BlockedEdge(from,to,out var last) &&
+                    Vector3.DistanceSquared(last,from)<.65f*.65f);
+            confirmedRoads=verified.Length;
+            obstacles.SetHints(area,copy,now,verified);
+        }
+        catch
+        {
+            obstacles.SetHints(0,0,now,[]);
+            confirmedRoads=0;
+            nextReview=now+5000;
+            recorderWarning="地形修正未能核实，继续常规选路";
+        }
+    }
+
+    private void AnalysisPanel(ReplayTape? current)
+    {
+        if(ImGui.Button("清空地形修正")) ClearCorrections(Environment.TickCount64);
+        ImGui.SameLine();
+        ImGui.TextColored(Muted,settings.RecordRoutes?$"本机观察 {roads.Count} 条 · 附近复核 {confirmedRoads} 处":"记录已关闭，未使用修正");
+        ImGui.TextWrapped("同一地形在多个片段重复受阻，且现场仍不可通行时，暂时提高该方向的绕行优先级。修正最久保留一小时，清空不影响已有回放。");
+        if(analysis is not {IsCompleted:true} task)
+        {
+            ImGui.TextColored(Muted,reading!=null || analysis!=null?"正在分析本机记录…":"暂无记录");
+            return;
+        }
+        if(!task.IsCompletedSuccessfully) { _=task.Exception; ImGui.TextWrapped("本次分析未完成，请刷新记录。"); return; }
+        var sites=task.Result;
+        if(sites.Length==0) { ImGui.TextWrapped("最近记录内没有地形受阻、重规划或楼层偏差线索。"); return; }
+        ImGui.Spacing();
+        ImGui.TextWrapped("按出现次数排列，优先显示所选区域。受阻表示现场检测未通过，路网差异和楼层偏差只用于排查。点位置可查看原始片段。");
+        int shown=0;
+        for(int pass=0;pass<2;pass++)
+        foreach(var site in sites)
+        {
+            if((site.Tape.Zone==current?.Zone)!=(pass==0) || shown>=24) continue;
+            var p=site.Point;
+            string label=$"区域 {site.Tape.Zone} · X {p.X:F1}  Y {p.Y:F1}  Z {p.Z:F1}";
+            if(ImGui.Selectable(label+"##site"+shown))
+            {
+                SelectReplay(site.Tape);
+                replayIndex=site.Frame;
+                focusedReplay=true;
+                analysing=false;
+                return;
+            }
+            ImGui.TextWrapped($"{site.Runs.Count} 段 · 受阻 {site.Blocks} · 重规划 {site.Replans} · 路网差异 {site.Disagreements} · 楼层偏差 {site.Levels}");
+            ImGui.Spacing();
+            shown++;
+        }
+    }
 
     private void SelectReplay(ReplayTape? tape)
     {
@@ -33,17 +144,26 @@ public sealed partial class Plugin
             reading=null;
             if(task.IsCompletedSuccessfully)
             {
-                historyTapes=task.Result;
+                var tapes=task.Result;
+                historyTapes=tapes;
+                analysis=Task.Run(()=>ReplayAnalysis.Scan(tapes));
                 SelectReplay(historyTapes.FirstOrDefault());
             }
             else { _=task.Exception; recorderWarning="历史记录读取失败"; }
         }
+        if(ImGui.Button(analysing?"返回回放":"地形分析"))
+        {
+            analysing=!analysing;
+            playAt=0;
+        }
+        if(analysing) { AnalysisPanel(replay); return; }
         if(replay is not {} tape)
         {
             if(reading==null) ImGui.TextWrapped("还没有记录。开始导航后，点顶部的刷新图标查看当前片段。预览和 PvP 不记录。");
             else ImGui.TextColored(Muted,"正在读取本机记录…");
             return;
         }
+        ImGui.SameLine();
         ImGui.SetNextItemWidth(-1);
         if(ImGui.BeginCombo("##replayList",Title(tape)))
         {

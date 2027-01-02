@@ -16,10 +16,18 @@ internal sealed unsafe partial class QuestReader
         ExcelSheet<Level> levels, ExcelSheet<TerritoryType> zones, Func<string, LgbFile?> layout,
         Func<string, ExcelSheet<RawRow>> script, Func<uint,string?> npc, Func<uint,string?> scenery)
     {
+        // An oversized marker is not a navigable area. Only an exact, unique
+        // quest-layer placement for this TODO may supply a point to inspect.
+        bool LargeMarker(Site s) => s.Kind == GoalKind.Unknown && s.SearchRadius == 0 &&
+            levels.GetRowOrDefault(s.LevelId) is { Type: 51, Object.RowId: 0, Radius: > 240 } level &&
+            float.IsFinite(level.Radius) && level.Territory.RowId == s.Territory &&
+            (level.EventId.RowId == 0 || level.EventId.RowId == row.RowId) &&
+            s.Position == new Vector3(level.X, level.Y, level.Z);
+        bool Searchable(Site s) => s is { Kind: GoalKind.Unknown or GoalKind.Fight,
+            BaseId: 0, RoamingHunt: false, LevelId: > 0, EventItemId: 0,
+            RewardItemId: 0, Emote: null, Drop: null } &&
+            (s.SearchRadius is > 0 and <= 240 || LargeMarker(s));
         if (sequence is 0 or 255 || !sites.Any(Searchable)) return sites;
-        static bool Searchable(Site s) => s is { Kind: GoalKind.Unknown or GoalKind.Fight,
-            BaseId: 0, SearchRadius: > 0 and <= 240, RoamingHunt: false,
-            LevelId: > 0, EventItemId: 0, RewardItemId: 0, Emote: null, Drop: null };
         Dictionary<uint, int> slots = [];
         for (var i = 0; i < row.TodoParams.Count; ++i)
         {
@@ -48,6 +56,10 @@ internal sealed unsafe partial class QuestReader
             var site = sites[i];
             if (!Searchable(site) || !slots.TryGetValue(site.LevelId, out var slot) || slot < 0 ||
                 !plain.ContainsValue(slot) || IsDutyArea(zones, site.Territory)) continue;
+            bool placedOnly = site.SearchRadius == 0;
+            // Retain the normal maximum for cross-checking the placements.
+            // No exploration or centre fallback is allowed for these markers.
+            if (placedOnly) site = site with { SearchRadius = 240 };
             if (!layers.TryGetValue(site.Territory, out var points))
                 layers[site.Territory] = points = SearchPlacements(row, site.Territory, zones, layout, plain);
             if (!texts.TryGetValue(slot, out var text))
@@ -60,6 +72,7 @@ internal sealed unsafe partial class QuestReader
                 var kind = id < 2000000 ? GoalKind.Talk : GoalKind.Interact;
                 var named = MentionsAction(text, kind == GoalKind.Talk ? npc(id) : scenery(id), kind);
                 Vector3? placement = points.TryGetValue(id, out var point) ? point : null;
+                if (placedOnly && (kind != GoalKind.Interact || !placement.HasValue)) continue;
                 if (placement.HasValue && !InCircle(site.Position, site.SearchRadius, point)) continue;
                 if (site.Kind == GoalKind.Fight && kind == GoalKind.Talk)
                 {
@@ -77,12 +90,12 @@ internal sealed unsafe partial class QuestReader
                 Vector3 spawn = default;
                 if (site.Kind == GoalKind.Fight &&
                     !PairedSpawn(row, sequence, sites, site, id, levels, out enemy, out spawn)) continue;
-                links.Add(new(id, slot, kind, placement, named, enemy, spawn));
+                links.Add(new(id, slot, kind, placement, named, enemy, spawn, PlacementOnly: placedOnly));
             }
             if (links.Count == 0) continue;
             // A matching explicit noun can resolve a single-actor ambiguity. Never
             // narrow a collection or multi-part requirement to its first noun.
-            if (row.TodoParams[slot].ToDoQty <= 1 && links.Count(l => l.Named) == 1)
+            if (!placedOnly && row.TodoParams[slot].ToDoQty <= 1 && links.Count(l => l.Named) == 1)
                 links.RemoveAll(l => !l.Named);
             result[i] = site with { Search = links.ToArray() };
         }

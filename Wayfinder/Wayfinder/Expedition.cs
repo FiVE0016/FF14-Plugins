@@ -418,6 +418,10 @@ internal sealed class Expedition
     internal static bool Valid(Vector3 p) => float.IsFinite(p.LengthSquared()) &&
         Math.Abs(p.X) < 10000 && Math.Abs(p.Z) < 10000 && Math.Abs(p.Y) < 10000;
 
+    // Ground casts, key items and emotes have their own action ranges.
+    internal static bool NeedsNativeRange(Objective goal) =>
+        !goal.GroundTarget && goal.EventItemId == 0 && goal.Kind is GoalKind.Talk or GoalKind.TurnIn or GoalKind.Interact;
+
     internal static bool CanAct(Objective o, ushort territory) =>
         o.Confidence is >= 80 and <= 100 && territory != 0 && o.Territory == territory &&
         (o.EventItemId == 0 || !o.AllRequired || o.ProgressVerified) &&
@@ -563,6 +567,10 @@ internal sealed class Expedition
 
     internal bool Current(QuestEntry quest, ulong stamp) =>
         quest.Id == QuestId && quest.Sequence == sequence && stamp == progress;
+
+    internal bool CanDeferTalk(QuestEntry live, ulong stamp) =>
+        Active && Mode != RouteMode.Lead && stamp != 0 && Current(live, stamp) &&
+        !ReceiptPending && !HandInAlreadySent;
 
     internal void ShoppingLeg(Objective destination)
     {
@@ -786,7 +794,7 @@ internal sealed class Expedition
     // Compare journal identity and progress before *every* action, including an outstanding dialog.
     internal Decision Tick(QuestEntry? quest, ulong stamp, bool completed, ushort territory,
         Vector3 player, Objective[] goals, long now, bool requireLanding = false, bool awaitingReply = false,
-        Func<Objective, bool>? reachable = null, bool onHuntGround = false)
+        Func<Objective, bool>? reachable = null, bool onHuntGround = false, bool rangeAvailable = true)
     {
         if (!Active || State is Journey.SceneLoad or Journey.WaitingForUi or Journey.Recovering) return new(Intent.Wait, null, Status);
         if (territory != zone || !Valid(player)) return Stop("已切换地图或角色位置不可用，需重新启动。");
@@ -907,13 +915,18 @@ internal sealed class Expedition
         var d = Vector3.Distance(player, current.Position);
         // Walking tolerance applies to route planning only. The client can
         // accept a live target before the path ends, or reject it at arm's length.
-        var live = !requireLanding && Mode != RouteMode.Lead && CanAct(current, zone) &&
+        var interactive = NeedsNativeRange(current);
+        var live = !requireLanding && (Mode != RouteMode.Lead || interactive) && CanAct(current, zone) &&
             current.Kind != GoalKind.Visit && current.ObjectId is not (0 or 0xE0000000 or ulong.MaxValue);
+        var unavailable = live && interactive && (!rangeAvailable || Mode == RouteMode.Lead && reachable == null);
+        if (unavailable && d <= 3.5f)
+            return Mode == RouteMode.Lead ? FinishStep("已到目标定位点，未确认交互范围。") :
+                Stop("已到目标定位点，客户端交互范围检查暂不可用，未提交交互。");
         var moveAside = NeedsSidestep(current, player);
         if (!moveAside) sidestep = null;
-        var near = live && d <= 4.5f;
+        var near = live && !unavailable && d <= 4.5f;
         var reached = current.Emote is { } emote ? emote.InRange(player, current.Position) :
-            live ? !moveAside && (reachable?.Invoke(current) ?? d <= 3.5f) : d <= Tolerance(current);
+            live ? !unavailable && !moveAside && (reachable?.Invoke(current) ?? d <= 3.5f) : d <= Tolerance(current);
         // Ground casts have no selectable object. Their usable range is independent
         // of both the walking tolerance and the ordinary interaction radius.
         if (current.GroundTarget && Mode != RouteMode.Lead && !requireLanding && current.Territory == zone)
@@ -928,7 +941,9 @@ internal sealed class Expedition
             Status = current.Territory == zone ? "正在前往任务目标" : "正在前往任务所在地图";
             return new(Intent.Travel, current, Status, Adjust: near);
         }
-        if (Mode == RouteMode.Lead) return FinishStep("已带到目标附近，后续操作由你完成。");
+        if (Mode == RouteMode.Lead)
+            return FinishStep(live ? "已带到目标交互范围，未执行交互。" :
+                interactive ? "已到目标定位点，未确认交互范围。" : "已带到目标附近，后续操作由你完成。");
         if (current is { Kind: GoalKind.Emote, Emote: { } order } && CanAct(current, zone))
         {
             State = Journey.AwaitProgress;

@@ -214,7 +214,7 @@ namespace Sparrow
         internal void Dispose() => Stop();
         internal void Stop() => Pause();
         internal void Pause() { expires = 0; advance = null; }
-        internal void LimitFlight(long deadline) {}
+        internal void LimitFlight(long deadline) => expires = Math.Min(expires,deadline);
         internal void LimitGround(long deadline) => expires = Math.Min(expires,deadline);
         internal bool CanJumpDown => true;
         internal bool TryGroundJump(Terrain? shore=null,bool drop=false)

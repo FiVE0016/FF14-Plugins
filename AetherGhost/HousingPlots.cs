@@ -19,6 +19,23 @@ internal static class HousingPlots
     internal static Vector3? Entrance(IDataManager data, uint territory, int plot) =>
         Find(data, territory, plot)?.Door;
 
+    // A housing entrance is spawned with the house. RoomExit is an outdoor
+    // spawn, not a clickable object, so bind the live door only to an unambiguous
+    // nearby parcel of this division. Never infer it from a placard.
+    internal static bool MatchesDoor(IDataManager data, HousingAddress address, Vector3 position)
+    {
+        if (!address.Valid || Get(data, address.District.Zone) is not { } city ||
+            !float.IsFinite(position.LengthSquared())) return false;
+        var index = address.Plot - 1;
+        var anchor = city.Plots[index].Door;
+        var distance = Vector3.Distance(anchor, position);
+        if (distance > 5 || MathF.Abs(position.Y - anchor.Y) > 1.6f) return false;
+        int start = address.Division == 1 ? 0 : 30;
+        for (int i = start; i < start + 30; ++i)
+            if (i != index && Vector3.Distance(city.Plots[i].Door, position) < distance + 1) return false;
+        return true;
+    }
+
     // Optional street-side spawn by the placard. It does not signify arrival at the house.
     internal static Vector3? Street(IDataManager data, uint territory, int plot) =>
         Find(data, territory, plot)?.Street;

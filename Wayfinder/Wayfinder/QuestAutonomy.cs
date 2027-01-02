@@ -68,7 +68,7 @@ internal sealed class TacticMemory
 internal sealed class QuestSearch
 {
     internal readonly record struct Scope(uint Quest, byte Stage, ulong Stamp, ushort Area);
-    internal readonly record struct Point(uint Marker, Vector3 Position, string Method, bool Center);
+    internal readonly record struct Point(uint Marker, Vector3 Position, string Method, bool Center, uint Actor = 0);
     internal const string Situation = "区域查找", Layout = "任务布置", Center = "标记中心",
         Edge = "分区搜索", Surface = "同层搜索", CenterFloor = "中心地面复核";
     private readonly List<Point> tried = [];
@@ -111,6 +111,7 @@ internal sealed class QuestSearch
         // A ground-route failure is evidence about the approach, not the quest.
         unavailable[(g.Marker,g.DataId)] = (3, now + 45_000);
         if (Focus is { } current && current.Marker == g.Marker &&
+            (current.Actor == 0 || current.Actor == g.DataId) &&
             Vector3.DistanceSquared(current.Position, g.Position) <= 36) Retire();
     }
 
@@ -131,13 +132,17 @@ internal sealed class QuestSearch
         arrived = 0;
     }
 
-    private bool Fresh(uint marker, Vector3 p) =>
-        !tried.Any(t => t.Marker == marker && Vector3.DistanceSquared(t.Position, p) < 25) &&
-        !recent.Any(t => t.Marker == marker && Vector3.DistanceSquared(t.Position, p) < 25);
+    private bool Fresh(uint marker, Vector3 p, uint actor = 0)
+    {
+        bool Visited(Point t) => t.Marker == marker && (actor == 0 || t.Actor == 0 || actor == t.Actor) &&
+            Vector3.DistanceSquared(t.Position, p) < 25;
+        return !tried.Exists(Visited) && !recent.Exists(Visited);
+    }
 
     internal static bool Applies(Point point, Objective[] circles) => circles.Any(c =>
         c.Marker == point.Marker && Circle(c) && QuestReader.InCircle(c.Position, c.SearchRadius, point.Position) &&
-        (point.Method != Layout || c.Search?.Any(t => t.Placement == point.Position) == true));
+        (point.Method != Layout || c.Search?.Any(t => (point.Actor == 0 || t.Actor == point.Actor) &&
+            t.Placement == point.Position) == true));
 
     // A type 51 center can be embedded beneath terrain. Confirm the same dry
     // surface under the player and the center, and reject a competing lower
@@ -186,7 +191,9 @@ internal sealed class QuestSearch
     internal Objective? Next(Objective[] circles, Vector3 player, long now,
         Func<Vector3,Vector3?> ground, Func<string,int> experience)
     {
-        if (Focus is { } old && !Applies(old, circles)) { Focus = null; arrived = renew = 0; }
+        if (Focus is { } old && (!Applies(old, circles) || old.Actor != 0 &&
+            unavailable.TryGetValue((old.Marker, old.Actor), out var blocked) && blocked.Retry > now))
+        { Focus = null; arrived = renew = 0; }
         if (Focus == null)
         {
             if (renew > now) return null;
@@ -220,13 +227,28 @@ internal sealed class QuestSearch
         // First inspect actual placements, then visit all other active markers
         // before spending time on additional viewpoints in the same circle.
         var areas = circles.Where(Circle).OrderBy(g => Vector3.DistanceSquared(g.Position, player)).ToArray();
+        // Rank the actual placements across every active TODO. Circle centres
+        // can lie over water or on a different level from all their objects.
+        Point? best = null;
+        float distance = float.PositiveInfinity;
         foreach (var area in areas)
-            if (area.Search != null)
-                foreach (var t in area.Search.OrderBy(t => Vector3.DistanceSquared(t.Placement ?? area.Position, player)))
-                    if (t.Placement is { } p && Fresh(area.Marker,p) &&
-                        (!unavailable.TryGetValue((area.Marker, t.Actor), out var blocked) || blocked.Retry <= now) &&
-                        QuestReader.InCircle(area.Position, area.SearchRadius, p))
-                        return new(area.Marker, p, Layout, false);
+        {
+            if (area.Search == null) continue;
+            foreach (var t in area.Search)
+            {
+                if (t.Placement is not { } p || !Fresh(area.Marker, p, t.Actor) ||
+                    unavailable.TryGetValue((area.Marker, t.Actor), out var blocked) && blocked.Retry > now ||
+                    !QuestReader.InCircle(area.Position, area.SearchRadius, p)) continue;
+                float cost = Vector3.DistanceSquared(p, player);
+                if (cost >= distance) continue;
+                distance = cost;
+                best = new(area.Marker, p, Layout, false, t.Actor);
+            }
+        }
+        if (best != null) return best;
+        // An exhausted set of known object positions must not send the player
+        // to a decorative marker floating above water or inside scenery.
+        areas = areas.Where(a => a.Search?.Any(t => t.PlacementOnly) != true).ToArray();
         foreach (var area in areas)
             if (Fresh(area.Marker,area.Position) && !tried.Any(t => t.Marker == area.Marker && t.Method == CenterFloor) &&
                 !recent.Any(t => t.Marker == area.Marker && t.Method == CenterFloor))

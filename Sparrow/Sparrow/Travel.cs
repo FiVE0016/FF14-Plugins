@@ -80,8 +80,7 @@ public sealed partial class Plugin
             flags[ConditionFlag.Diving] || drive.Manual || objects.LocalPlayer is not { IsDead:false } me)
             return 0;
         var near = new Vector3(pin.X,me.Position.Y,pin.Y);
-        if (!Valid(near) || !terrain.ProjectFlag(near,out var floor,out bool wet) ||
-            wet && !terrain.DeckOverWater(floor,out floor) ||
+        if (!Valid(near) || !PinFloor(near,out var floor) ||
             terrain.Nearest(floor,0,.25f) is not { } goal || !terrain.DryFooting(goal)) return 0;
         var plan = new AirTransfer(goal,1.5f) { LandAtFlag=true };
         var id = Begin(plan.FlightGoal,plan.FlightRadius,TravelMode.Flight,true,false,0);

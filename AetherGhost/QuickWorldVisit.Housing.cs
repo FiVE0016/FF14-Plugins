@@ -170,6 +170,21 @@ internal sealed partial class QuickWorldVisit
         return true;
     }
 
+    // An address trip never opens the door. If the house is unbuilt, locked
+    // or cannot be identified, report only the verified outdoor spawn.
+    private bool AcceptDoor(HouseTrip trip, Vector3 here)
+    {
+        var distance = Vector3.DistanceSquared(here, trip.Door);
+        if (!(distance <= 9) || MathF.Abs(here.Y - trip.Door.Y) > 1.5f ||
+            !WardStillMatches(trip) || HousingMenu.CurrentDivision() != trip.Address.Division) return false;
+        bool confirmed = menu.AtDoor(trip.Address) == true;
+        if (!confirmed && distance > 1) return false;
+        journey = Trip.House;
+        Finish(confirmed ? $"已抵达{trip.Address.Label}门外。" :
+            $"已到{trip.Address.Label}的室外定位点，未确认房门可交互。");
+        return true;
+    }
+
     private void ContinueHouse(long now)
     {
         if (residence is not { } trip || trip.Address.World.Id != source || objects.LocalPlayer is not { } actor)
@@ -227,7 +242,8 @@ internal sealed partial class QuickWorldVisit
 #if JOURNAL
                 JourneyJournal.Note("住宅行程", "前往主城大水晶");
 #endif
-                if (client.TerritoryType != city.CityZone || Vector3.Distance(actor.Position, city.Point) > 5)
+                if (client.TerritoryType != city.CityZone ||
+                    Vector3.Distance(actor.Position, city.Point) > 5 && !menu.AtWardHub(address))
                 {
                     if (!TryWaypoint(now, city.CityZone, city.Point, 5, city.City + "大水晶", city.Hub))
                         End("未找到前往主城的可用路线，请检查寻路插件、传送解锁和费用设置。");
@@ -271,7 +287,8 @@ internal sealed partial class QuickWorldVisit
 #if JOURNAL
                 JourneyJournal.Note("住宅行程", cross ? "跨分区中转" : "同分区捷径");
 #endif
-                if (Vector3.Distance(actor.Position, shard) > 2)
+                if (Vector3.Distance(actor.Position, shard) > 2 &&
+                    !(Vector3.DistanceSquared(actor.Position, shard) <= 64 && menu.AtWardShard(address, division, shard)))
                 {
                     if (!TryWaypoint(now, city.Zone, shard, 2, "住宅区小水晶", 0) && !ChangeHouseLeg(now))
                     { trip.UsedNetwork = false; End("未找到前往住宅区小水晶的地面路线。"); }
@@ -315,15 +332,12 @@ internal sealed partial class QuickWorldVisit
 #if JOURNAL
             JourneyJournal.Note("住宅行程", "前往门外");
 #endif
-            if (Vector3.Distance(actor.Position, trip.Door) > 2)
-            {
-                if (!TryWaypoint(now, city.Zone, trip.Door, 2, $"{city.Name} {address.Plot} 号门外", 0))
-                    End("未找到前往房屋门外的地面路线。");
-                return;
-            }
+            if (AcceptDoor(trip, actor.Position)) return;
+            if (!TryWaypoint(now, city.Zone, trip.Door, 1, $"{city.Name} {address.Plot} 号门外", 0))
+                End("未找到前往房屋门外的地面路线。");
+            return;
         }
-        if (trip.Step != HouseStep.AtDoor) return;
-        if (Vector3.Distance(actor.Position, trip.Door) <= 3) Finish($"已抵达{address.Label}门外。");
-        else End("实际落点与目标门牌不符。");
+        if (trip.Step == HouseStep.AtDoor && !AcceptDoor(trip, actor.Position))
+            End("尚未进入房门交互范围或抵达室外定位点，重新核对。");
     }
 }

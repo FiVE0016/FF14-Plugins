@@ -78,7 +78,11 @@ internal sealed unsafe partial class QuestReader
         }
         else if (unnumbered)
         {
-            if (usesItem == true || actors.Count != 1 || locations != 1) return sites;
+            // A blank counter can still require one targeted quest item. The
+            // listener must belong to this TODO and TaskItem must corroborate
+            // both the actor and the item before we use a real placement.
+            if (actors.Count != 1 || locations != 1) return sites;
+            if (usesItem == true && (actors.Single() >= 2000000 || sites[0].SearchRadius <= 0)) return sites;
             quantity = 1;
         }
         if (usesItem == true && !sceneItems && actors.Any(id => id >= 2000000)) return sites;
@@ -257,7 +261,7 @@ internal sealed unsafe partial class QuestReader
                 var nearby = sites.OrderBy(s => Vector3.DistanceSquared(point, s.Position)).ToArray();
                 var nearest = nearby[0];
                 var distance = Vector3.Distance(point, nearest.Position);
-                if (distance > 64 || sceneItems && nearest.SearchRadius > 0 &&
+                if (distance > 64 || (sceneItems || unnumbered && tool != 0) && nearest.SearchRadius > 0 &&
                     !InCircle(nearest.Position, nearest.SearchRadius, point) || nearby.Length > 1 &&
                     (Vector3.Distance(point, nearby[1].Position) - distance < 1 || --counts[nearest.LevelId] < 0))
                     return sites;
@@ -265,7 +269,7 @@ internal sealed unsafe partial class QuestReader
                 resolved.Add(nearest with { BaseId = id, Position = point, Confidence = 88,
                     AllRequired = quantity > 1, Alternatives = alternatives,
                     EventItemId = tool, InstructionOrder = task?.InstructionOrder ?? 0,
-                    SearchRadius = sceneItems ? 0 : nearest.SearchRadius,
+                    SearchRadius = sceneItems || unnumbered && tool != 0 ? 0 : nearest.SearchRadius,
                     Kind = final ? GoalKind.TurnIn : talk && tool == 0 ? GoalKind.Talk : GoalKind.Interact,
                     Reason = tool != 0 ? $"按任务场景中的实际位置使用道具，共 {quantity} 个目标" :
                         task != null ? task.Value.Reason :

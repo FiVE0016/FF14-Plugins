@@ -175,16 +175,115 @@ internal sealed partial class AtlasMesh
         return float.IsFinite(best);
     }
 
-    internal void Samples(Vector3 p,List<Vector3> floor,List<Vector3> walls)
+    // A bounded view of one walkable sheet. Projection never changes the mesh
+    // and never draws inferred links across an unmeasured cell.
+    internal readonly record struct Strip(Vector2 Start,Vector2 End);
+    internal sealed record FloorMap(Vector3 Center,int West,int North,int Width,int[] Cells,
+        Strip[] Ground,Strip[] Edges,Vector2[] Floors,Vector2[] Walls,bool Debug);
+
+    private int FloorAnchor(Vector3 p)
     {
-        int cx=(int)MathF.Round(p.X/size),cz=(int)MathF.Round(p.Z/size);
-        int stride=(int)MathF.Ceiling(1.7f/size);
-        for(int z=-15;z<=15;z++) for(int x=-15;x<=15;x++)
+        int id=Snap(p,Math.Clamp(size*1.4f,1.1f,1.8f));
+        return id>=0 && MathF.Abs(p.Y-points[id].Height)<.76f ? id : -1;
+    }
+
+    internal bool OnSheet(FloorMap tile,Vector3 p)
+    {
+        int id=FloorAnchor(p);
+        if(id<0) return false;
+        var cell=points[id];
+        int x=cell.X-tile.West,z=cell.Z-tile.North;
+        return (uint)x<tile.Width && (uint)z<tile.Width && tile.Cells[z*tile.Width+x]==id+1;
+    }
+
+    internal FloorMap? Chart(Vector3 p,bool debug,CancellationToken token)
+    {
+        int start=FloorAnchor(p);
+        if(start<0) return null;
+        int radius=Math.Min(70,(int)MathF.Ceiling(56f/size)), width=radius*2+1;
+        int west=points[start].X-radius,north=points[start].Z-radius;
+        float height=points[start].Height;
+        var cells=new int[width*width];
+        var queue=System.Buffers.ArrayPool<int>.Shared.Rent(cells.Length);
+        try
         {
-            int i=Find(cx+x*stride,cz+z*stride,p.Y,4);
-            if(i<0) continue;
-            if(links[i]!=15) walls.Add(At(i));
-            else floor.Add(At(i));
+            int head=0,tail=0;
+            queue[tail++]=start;
+            cells[radius*width+radius]=start+1;
+            while(head<tail)
+            {
+                if((head&255)==0) token.ThrowIfCancellationRequested();
+                int id=queue[head++];
+                var a=points[id];
+                for(int d=0;d<4;d++)
+                {
+                    if((links[id]&(1<<d))==0) continue;
+                    int x=a.X+Off[d].x-west,z=a.Z+Off[d].z-north;
+                    if((uint)x>=width || (uint)z>=width || cells[z*width+x]!=0) continue;
+                    int n=Move(id,d);
+                    // Never let a connected staircase paint a different floor
+                    // over this one. The clipping height itself isn't a wall.
+                    if(n<0 || Find(west+x,north+z,height,4f)!=n) continue;
+                    cells[z*width+x]=n+1;
+                    queue[tail++]=n;
+                }
+            }
         }
+        finally { System.Buffers.ArrayPool<int>.Shared.Return(queue); }
+
+        var ground=new List<Strip>();
+        var edges=new List<Strip>();
+        var floors=new List<Vector2>();
+        var walls=new List<Vector2>();
+        Vector2 Corner(int x,int z)=>new((west+x-.5f)*size,(north+z-.5f)*size);
+        // Coalesce strips of filled cells and consecutive unlinked sides. A
+        // crop boundary or a change in viewing height must not become a fence.
+        for(int row=0;row<width;row++)
+        {
+            token.ThrowIfCancellationRequested();
+            int begin=-1;
+            for(int x=0;x<=width;x++)
+            {
+                if(x<width && cells[row*width+x]!=0)
+                {
+                    if(begin<0) begin=x;
+                }
+                else if(begin>=0)
+                {
+                    ground.Add(new(Corner(begin,row),Corner(x,row+1)));
+                    begin=-1;
+                }
+            }
+            for(int d=0;d<4;d++)
+            {
+                bool vertical=(d&1)==0;
+                int axis=row+(d<2?1:0);
+                for(int j=0;j<=width;j++)
+                {
+                    int id=j==width?-1:cells[vertical?j*width+row:row*width+j]-1;
+                    if(id>=0 && (links[id]&(1<<d))==0)
+                    {
+                        if(begin<0) begin=j;
+                    }
+                    else if(begin>=0)
+                    {
+                        edges.Add(vertical?new(Corner(axis,begin),Corner(axis,j)):
+                            new(Corner(begin,axis),Corner(j,axis)));
+                        begin=-1;
+                    }
+                }
+            }
+        }
+        if(debug)
+        {
+            int stride=(int)MathF.Ceiling(1.7f/size);
+            for(int z=radius%stride;z<width;z+=stride)
+            for(int x=radius%stride;x<width;x+=stride)
+            {
+                int id=cells[z*width+x]-1;
+                if(id>=0) (links[id]==15?floors:walls).Add(new((west+x)*size,(north+z)*size));
+            }
+        }
+        return new(p,west,north,width,cells,[..ground],[..edges],[..floors],[..walls],debug);
     }
 }

@@ -3,7 +3,7 @@ using System.Numerics;
 
 namespace Sparrow;
 
-internal enum Phase { Unknown, Active, Arrived, Failed, Cancelled }
+internal enum Phase { Unknown, Active, Arrived, Failed, Cancelled, Nearby }
 
 // One journey can span several local graphs. All time values are monotonic milliseconds.
 internal sealed partial class RouteSession
@@ -12,7 +12,7 @@ internal sealed partial class RouteSession
     private readonly HashSet<(int X, int Y, int Z)> stalls = [];
     private readonly Obstacles? obstacles;
     private IRisk planningCost = ThreatMap.Empty;
-    private readonly float tolerance;
+    private float tolerance;
     private Planner? planner;
     private Planner? ahead;
     private IRisk? aheadRisk;
@@ -28,6 +28,10 @@ internal sealed partial class RouteSession
     private int index, failures, stagnant, checkedIndex = -1;
     private Vector3 checkedFrom;
     private bool level;
+    private long nextLookAhead;
+    private Vector3? priorBlock;
+    private Vector3 lastHeading;
+    private int repeats;
     private long sampledAt = -1, priorAt = -1;
     private Vector3 sampled, prior;
     private float bestDistance = float.PositiveInfinity;
@@ -39,6 +43,8 @@ internal sealed partial class RouteSession
     internal bool Airborne { get; set; }
     internal float InitialDistance { get; }
     internal float Tolerance => tolerance;
+    internal bool PreciseFlag { get; set; }
+    private Vector3? nearestStop;
     internal TravelMode Mode { get; }
     internal IReadOnlyList<Vector3> Path { get; private set; } = [];
     internal int Index => index;
@@ -90,6 +96,7 @@ internal sealed partial class RouteSession
     private void Plan(Vector3 from, IRisk risk, long now, string reason, Planner? continuation = null)
     {
         hop=Hop.None;
+        nearestStop=null;
         jumpExit=bankHop=dropHop=false;
         ResetCrossing();
         DropArea();
@@ -121,14 +128,14 @@ internal sealed partial class RouteSession
 
     // Spend a separate, small framework-thread budget near the end of a
     // partial route. Never issue steering from this speculative search.
-    private void PrepareNext(IRisk risk,long now)
+    private void PrepareNext(Vector3 here,IRisk risk,long now)
     {
         if (Mode!=TravelMode.Ground)
         {
-            PrepareAir(risk,now);
+            PrepareAir(here,risk,now);
             return;
         }
-        if (guided || fixedPath || preview || Mode != TravelMode.Ground || terrain is not Terrain ||
+        if (nearestStop!=null || guided || fixedPath || preview || Mode != TravelMode.Ground || terrain is not Terrain ||
             Path.Count-index > 3 || Vector3.Distance(Path[^1],Goal) <= tolerance) return;
         if (ahead == null || !ReferenceEquals(aheadRisk,risk) || now-aheadAt > 4500)
         {
@@ -210,7 +217,8 @@ internal sealed partial class RouteSession
     private void Retry(Vector3 from, IRisk risk, long now, Obstruction cause)
     {
         Observe(cause==Obstruction.Collision?"前方地形检查未通过":"持续未接近路点",true);
-        if(TryJump(from,risk,now,true)) return;
+        // Give a short walk-around a chance before attempting the same jump.
+        if(failures==0 && TryJump(from,risk,now,true)) return;
         string reason = cause == Obstruction.Collision ? "前路受阻" : "移动受阻";
         if (fixedPath) { End(Phase.Failed, reason + "，指定路线需重新确认"); return; }
         if (index < Path.Count)
@@ -222,10 +230,15 @@ internal sealed partial class RouteSession
             }
             else if (obstacles != null && terrain is Terrain ground)
             {
-                if (cause == Obstruction.NoProgress) obstacles.Report(from,Path[index],cause,now);
+                if (cause == Obstruction.NoProgress)
+                {
+                    RecallBlock(from,Path[index],now);
+                    obstacles.Report(from,Path[index],cause,now);
+                }
                 else if (ground.BlockedEdge(from,Path[index],out var last))
                 {
                     BlockedAt=last;
+                    RecallBlock(last,Path[index],now);
                     obstacles.Report(last,Path[index],cause,now);
                 }
             }
@@ -254,6 +267,7 @@ internal sealed partial class RouteSession
             }
         }
         if (++failures > 3) { End(Phase.Failed, reason + "，多次调整仍未通过。"); return; }
+        if(failures>=2) obstacles?.Exhausted(from,now);
         if(failures<=2 && BeginRepair(from,risk,now)) return;
         Refresh(from, risk, now);
         if (State == Phase.Active) Status = reason + "，尝试绕行";
@@ -262,22 +276,40 @@ internal sealed partial class RouteSession
     internal bool Driving(ulong id, ulong ticket, bool external, bool armed) =>
         id != 0 && id == ticket && external && State == Phase.Active && Aim.HasValue && armed;
 
-    // During a brief loading pulse only coast along a previously checked
-    // straight segment. Do not enter a new segment, turn or pass the goal.
-    internal bool CanCoast(Vector3 here, IRisk risk, long now)
+    // LeadTurn and TryFlightLift can supply an independently checked aim
+    // different from the graph vertex. Retain only the line actually issued.
+    private Vector3 airLineFrom;
+    private long airLineAt;
+    private Vector3? airLineEnd;
+
+    internal bool CanCoast(Vector3 here, IRisk risk, long now) =>
+        FlightDeadline(here, risk, now, 0) > now;
+
+    internal long FlightDeadline(Vector3 here, IRisk risk, long now, long elapsed)
     {
-        if (Mode != TravelMode.Flight || State != Phase.Active || Aim is not { } next ||
-            checkedIndex != index || index >= Path.Count || next != Path[index] ||
-            now - lastCheck > 220 || !float.IsFinite(here.LengthSquared()) ||
-            Vector3.Distance(here, Goal) <= tolerance || Vector3.DistanceSquared(here, next) <= .85f * .85f)
-            return false;
-        var segment = next - checkedFrom;
-        if (segment.LengthSquared() < .01f) return false;
-        float t = Vector3.Dot(here - checkedFrom, segment) / segment.LengthSquared();
-        if (t < 0 || t >= 1 || Vector3.DistanceSquared(here, checkedFrom + segment * t) > .25f * .25f)
-            return false;
-        return ReferenceEquals(risk, plannedRisk) ||
-            Exposure(here, risk, 24f) <= Exposure(here, plannedRisk, 24f) + .001f;
+        if (Mode != TravelMode.Flight || State != Phase.Active || preview || Aim is not { } target ||
+            checkedIndex != index || index >= Path.Count || elapsed is < 0 or >= SceneWait.FlightGraceMs ||
+            !float.IsFinite(here.LengthSquared())) return 0;
+        bool adjusted = target != Path[index];
+        if (adjusted && target != airLineEnd) return 0;
+        var from = adjusted ? airLineFrom : checkedFrom;
+        long verified = adjusted ? airLineAt : lastCheck;
+        if (now - verified is < 0 or >= 220) return 0;
+        var segment = target - from;
+        if (!(segment.LengthSquared() >= .01f)) return 0;
+        float t = Vector3.Dot(here - from, segment) / segment.LengthSquared();
+        if (!(t is >= 0 and < 1) || Vector3.DistanceSquared(here, from + segment * t) > .25f * .25f)
+            return 0;
+        if (!ReferenceEquals(risk, plannedRisk) &&
+            (!(Exposure(here,risk,24f) <= Exposure(here,plannedRisk,24f) + .001f) ||
+             adjusted && !(risk.Cost(here,target) <= plannedRisk.Cost(here,target) + .001f))) return 0;
+
+        // At full flight speed a fixed 80 ms allowance can overshoot a short
+        // edge. Budget from actual remaining clearance, never past the bend.
+        float room = MathF.Min(Vector3.Distance(here,target), Vector3.Distance(here,Goal) - tolerance);
+        if (!(room > .85f)) return 0;
+        long safe = (long)((room - .85f) * 1000 / 28f);
+        return Math.Min(verified + 220, Math.Min(now + safe, now - elapsed + SceneWait.FlightGraceMs));
     }
 
     // Never issue a fresh command during streaming. Use observed progress
@@ -286,6 +318,7 @@ internal sealed partial class RouteSession
     {
         if (Mode != TravelMode.Ground || fixedPath || preview || !level || Exposed ||
             State != Phase.Active || Aim is not { } next || checkedIndex != index ||
+            index >= Path.Count || next != Path[index] ||
             elapsed is < 0 or >= SceneWait.GroundGraceMs || now-lastCheck > 380 ||
             priorAt < 0 || now-priorAt is < 32 or > 400) return 0;
         var line = next - checkedFrom;
@@ -328,7 +361,13 @@ internal sealed partial class RouteSession
         if (Vector3.Distance(here, Goal) <= tolerance && (!fixedPath || index >= Path.Count - 1) &&
             (terrain is not WaterSurface swimming || !swimming.NeedsBank(Goal)))
         { End(Phase.Arrived, "已到达目标范围"); return; }
-        if (Hint is { } via && Vector3.DistanceSquared(here,via) <= 1.25f*1.25f)
+        if (nearestStop!=null && CheckNearest(here,risk,now)) return;
+        if (!revalidate && CanStartClimb(here,risk,now))
+        {
+            hintIndex=futureHint;
+            Plan(here,risk,now,"斜向接续上升航段",ahead);
+        }
+        else if (Hint is { } via && Vector3.DistanceSquared(here,via) <= 1.25f*1.25f)
         {
             hintIndex++;
             bestDistance=float.PositiveInfinity;
@@ -348,6 +387,8 @@ internal sealed partial class RouteSession
             if (Vector3.DistanceSquared(here, origin) > 1f) { Refresh(here, risk, now); return; }
             if (now - plannedAt > 18000) { End(Phase.Failed, "本段选路超时"); return; }
             // Yield to the game after 1.3 ms or 144 probes, whichever comes first.
+            planner.AllowNearby=PreciseFlag && !preview && !fixedPath && Mode==TravelMode.Ground &&
+                terrain is Terrain && !Hint.HasValue;
             var start = Stopwatch.GetTimestamp();
             var done = false;
             for (int i = 0; i < 144 && !done; ++i)
@@ -360,6 +401,8 @@ internal sealed partial class RouteSession
                 CheckCrossing(here,risk,now,done)) return;
             if (!done) return;
             var solved=planner.Path;
+            if (Mode!=TravelMode.Ground && inheritedRisk==null)
+                MeasureSearch(now-plannedAt);
             if (inheritedRisk is { } earlier)
             {
                 inheritedRisk=null;
@@ -377,6 +420,12 @@ internal sealed partial class RouteSession
             Observe(planner.CandidateReport);
 #endif
             Path = solved;
+            if(planner.Nearby)
+            {
+                nearestStop = solved.Count>0 ? solved[^1] : here;
+                if(CheckNearest(here,risk,now)) return;
+                Observe("已核实旗标附近候选落脚点，继续复核原目标");
+            }
             jumpExit=planner.JumpExit;
             if (Path.Count == 0)
             {
@@ -417,7 +466,8 @@ internal sealed partial class RouteSession
             // A terminal point can be just inside the requested radius.
             // Consuming it like an intermediate waypoint would stop outside
             // that radius and repeatedly plan the same short final step.
-            if (!fixedPath && index == Path.Count-1 && Vector3.Distance(Path[index],Goal) <= tolerance) break;
+            if (!fixedPath && index == Path.Count-1 &&
+                (nearestStop!=null || Vector3.Distance(Path[index],Goal) <= tolerance)) break;
             float allowed = index == Path.Count - 1 ? Math.Min(0.60f, tolerance * .5f) :
                 Mode == TravelMode.Ground ? .53f : .85f;
             if (d > allowed && !StraightThrough(here,risk,d)) break;
@@ -425,7 +475,7 @@ internal sealed partial class RouteSession
             // though both approved edges are clear. Finish the turn first.
             if (d <= allowed && index+1 < Path.Count &&
                 (Mode == TravelMode.Flight && d > .12f || Mode == TravelMode.Ground &&
-                 new Vector2(Path[index].X-here.X,Path[index].Z-here.Z).LengthSquared() > .12f*.12f) &&
+                 new Vector2(Path[index].X-here.X,Path[index].Z-here.Z).LengthSquared() > .04f*.04f) &&
                 !terrain.Clear(here,Path[index+1],Mode) && terrain.Clear(here,Path[index],Mode)) break;
             ++index;
             lastProgress = now;
@@ -457,7 +507,7 @@ internal sealed partial class RouteSession
             if(!StartShoreJump(here,next,risk,now)) Retry(here,risk,now,Obstruction.Collision);
             return;
         }
-        if(TryJump(here,risk,now,false)) return;
+        if(nearestStop==null && TryJump(here,risk,now,false)) return;
         if (fresh || revalidate || checkedIndex != index || now - lastCheck >= 160)
         {
             lastCheck = now;
@@ -490,6 +540,7 @@ internal sealed partial class RouteSession
                 return;
             }
             Exposed = Exposure(here, risk, 24f) > .001f;
+            if (!revalidate && LookAhead(here, next, risk, now)) return;
         }
         var distanceToNext = Vector3.Distance(here, next);
         if (distanceToNext + .16f < closest)
@@ -507,13 +558,100 @@ internal sealed partial class RouteSession
             sampledAt = now;
             sampled = here;
         }
-        Aim = next;
-        if (Airborne && Mode == TravelMode.Flight && !fixedPath && terrain is Terrain nearby &&
+        Aim = !revalidate && !fresh && !Exposed && !fixedPath && index+1<Path.Count &&
+            terrain is Terrain curved && (Mode==TravelMode.Ground && level || Mode==TravelMode.Flight && Airborne)
+            ? LeadTurn(curved,here,next,Path[index+1],Mode,Mounted,Goal,tolerance,risk,planningCost) : next;
+        if (Aim == next && Airborne && Mode == TravelMode.Flight && !fixedPath && terrain is Terrain nearby &&
             nearby.TryFlightLift(here,next,Goal,tolerance,risk,out var higher))
             Aim = higher;
+        airLineEnd = null;
+        if (Mode == TravelMode.Flight && Aim != next)
+        {
+            airLineFrom = here;
+            airLineEnd = Aim;
+            airLineAt = now;
+        }
         Status = Exposed ? "前进中 · 仍有引怪风险" : guided ?
             (CompletePath.Count>0 ? "沿本区完整路线前进" : "沿本区路线接近，末段现场核实") : "前进中";
-        if (!fresh && !revalidate) PrepareNext(risk,now);
+        if (!fresh && !revalidate) PrepareNext(here,risk,now);
+    }
+
+    private bool CheckNearest(Vector3 here, IRisk risk, long now)
+    {
+        if(nearestStop is not {} stop || Vector3.DistanceSquared(stop,here)>.26f*.26f) return false;
+        if(PreciseFlag && terrain is Terrain dry && Vector3.Distance(here,Goal)<=5 &&
+            Math.Abs(Goal.Y-here.Y)<1 && dry.DryFooting(here) && risk.Cost(here,here)<=.001f &&
+            dry.BlockedEdge(here,Goal,out _))
+            End(Phase.Nearby,$"仅到达可通行的附近地点，距旗标 {Flat(Goal-here).Length():F1} 米");
+        else Refresh(here,risk,now);
+        return true;
+    }
+
+    private void RecallBlock(Vector3 at, Vector3 toward, long now)
+    {
+        Vector3 delta=Flat(toward-at);
+        if(delta.LengthSquared()<.01f) return;
+        var heading=Vector3.Normalize(delta);
+        if(priorBlock is {} prior && Vector3.DistanceSquared(prior,at)<4*4 &&
+            Math.Abs(at.Y-prior.Y)<1 && Vector3.Dot(heading,lastHeading)<-.45f)
+        {
+            ++repeats;
+            obstacles?.Exhausted(at,now);
+            Observe("相邻路段反向受阻，扩大绕行范围");
+        }
+        else if(priorBlock is not {} last || Vector3.DistanceSquared(last,at)>8*8) repeats=0;
+        priorBlock=at;
+        lastHeading=heading;
+    }
+
+    // Only pre-empt an edge if its start is really on the live floor.
+    // A second probe distinguishes a known obstacle from unavailable terrain.
+    private bool LookAhead(Vector3 here, Vector3 next, IRisk risk, long now)
+    {
+        if(!guided || fixedPath || preview || nextLookAhead>now || index+1>=Path.Count ||
+           Mode!=TravelMode.Ground || terrain is not Terrain live || Vector3.DistanceSquared(here,next)>4.5f*4.5f)
+            return false;
+        nextLookAhead=now+320;
+        var after=Path[index+1];
+        if(Vector3.DistanceSquared(next,after)>6*6 || !live.DryFooting(next) ||
+           live.GroundLine(next,after,out _) || !live.BlockedEdge(next,after,out var last)) return false;
+        float remaining=Vector3.Distance(here,Goal);
+        if(remaining<lastFailureRange-5)
+        {
+            lastFailureRange=remaining;
+            failures=0;
+        }
+        if(failures>=2) return false;
+        obstacles?.Report(last,after,Obstruction.Collision,now);
+        BlockedAt=last;
+        RecallBlock(last,after,now);
+        ++failures;
+        Observe("前方静态路段未通过现场复查，提前绕行",true);
+        return BeginRepair(here,risk,now);
+    }
+
+    // Move the steering point progressively beyond the corner. Keep it
+    // inside the normal pass radius so a turn cannot trap the waypoint.
+    internal static Vector3 LeadTurn(Terrain scene,Vector3 here,Vector3 bend,Vector3 after,
+        TravelMode mode,bool mounted,Vector3 goal,float radius,IRisk risk,IRisk cost)
+    {
+        var into=bend-here;
+        var exit=after-bend;
+        float d=into.Length(), span=exit.Length();
+        bool air=mode==TravelMode.Flight;
+        float reach=air?3.6f:mounted?2.2f:1.65f;
+        if(!(d>.12f && d<reach && span>.6f) || !air && Math.Abs(exit.Y)>.1f) return bend;
+        float cosine=Vector3.Dot(into,exit)/(d*span);
+        if(cosine is < -.24f or > .99995f) return bend;
+        float t=Math.Clamp((reach-d)/(reach-(air?.85f:.53f)),0,1);
+        float lead=Math.Min(span*.45f,air?.72f:.44f)*t*t*(3-2*t);
+        if(lead<.04f) return bend;
+        var aim=bend+exit*(lead/span);
+        if(!(risk.Cost(here,aim)<=.001f && cost.Cost(here,aim)<=.001f)) return bend;
+        if(!air) return scene.GroundLine(here,aim,out var flat) && flat &&
+            scene.GroundLine(aim,after,out var outgoing) && outgoing ? aim : bend;
+        return scene.Clear(here,aim,mode) && scene.Clear(aim,after,mode) &&
+            scene.FlightTurnCost(here,aim,goal,radius)<=.001f ? aim : bend;
     }
 
     // Merge a redundant point only on a ready frame, after verifying the

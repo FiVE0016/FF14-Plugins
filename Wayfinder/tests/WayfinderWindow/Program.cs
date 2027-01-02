@@ -59,7 +59,7 @@ internal static unsafe class Program
         int checks = 0;
         void Check(bool value, string message) { if (!value) throw new Exception(message); checks++; }
         object Get(string name) => T("Plugin").GetField(name, all)!.GetValue(plugin)!;
-        object Read(object setting, string name) => T("Settings").GetProperty(name, all)!.GetValue(setting)!;
+        object Read(object setting, string name) => setting.GetType().GetProperty(name, all)!.GetValue(setting)!;
         void Write(object setting, string name, object value) => setting.GetType().GetProperty(name, all)!.SetValue(setting, value);
         void Upgrade(object setting) => T("Settings").GetMethod("Upgrade", all)!.Invoke(setting, null);
         object Copy(object setting) => T("Settings").GetMethod("Copy", all)!.Invoke(setting, null)!;
@@ -81,6 +81,17 @@ internal static unsafe class Program
         var colorsCopy = Copy(previous);
         Colors(colorsCopy)["0.Panel"] = 0x78432156;
         Check(Colors(previous)["0.Panel"] == 0 && Colors(options).Count == 0, "界面配色深拷贝并保留全透明");
+        HashSet<uint> Blocked(object settings) => (HashSet<uint>)Read(settings, "QuestBlacklist");
+        var migrated = Copy(options);
+        Write(migrated, "QuestBlacklist", null!);
+        Upgrade(migrated);
+        Check(Blocked(migrated).Count == 0, "没有黑名单的旧配置默认不跳过任务");
+        Blocked(migrated).UnionWith([0u, 123u, 65536u, 66101u, 0x80010235u, uint.MaxValue]);
+        Upgrade(migrated);
+        var edited = Copy(migrated);
+        Blocked(edited).Add(66102u);
+        Check(Blocked(migrated).SetEquals([66101u]) && Blocked(edited).SetEquals([66101u, 66102u]) &&
+            Blocked(options).Count == 0, "黑名单只保留有效任务 ID，深拷贝和副本入口互不干扰");
         string[] catalogOptions = ["AllScroll", "MapScroll", "AllSortById", "MapSortById"];
         Check(catalogOptions.All(key => Read(options, key) is false), "两个任务目录默认分页、按等级排序");
         for (int mask = 0; mask < 16; ++mask)
@@ -352,6 +363,64 @@ internal static unsafe class Program
             var setSeparate = T("Plugin").GetMethod("SetSeparateRecordsWindow", all)!.CreateDelegate<Action<bool>>(plugin);
             var windowStore = (ConfigStore)DispatchProxy.Create(T("Plugin").GetField("pi", all)!.FieldType, typeof(ConfigStore));
             Set("pi", windowStore);
+            var toggleQuest = T("Plugin").GetMethod("SetBlacklisted", all)!.CreateDelegate<Action<uint, bool>>(plugin);
+            var isBlocked = T("Plugin").GetMethod("IsBlacklisted", all)!.CreateDelegate<Func<uint, bool>>(plugin);
+            var blockedTarget = T("Plugin").GetProperty("HasBlacklistedTarget", all)!;
+            var savedBefore = Get("options");
+            toggleQuest(0x80010235u, true);
+            windowStore.RejectSave = true;
+            toggleQuest(66101, true);
+            Check(Get("options") == savedBefore && !isBlocked(66101) && windowStore.Saves == 0 &&
+                (string)Get("saveIssue") != "", "黑名单排除副本服务，写入失败保留原设置");
+            windowStore.RejectSave = false;
+            toggleQuest(66101, true);
+            toggleQuest(66101, true);
+            Check(isBlocked(66101) && windowStore.Saves == 1 && windowStore.Saved == Get("options") &&
+                Blocked(savedBefore).Count == 0, "同一任务只保存一次且不改动旧配置");
+            var entriesForBatch = Array.CreateInstance(T("QuestEntry"), 2);
+            for (uint i = 0; i < 2; ++i)
+                entriesForBatch.SetValue(Activator.CreateInstance(T("QuestEntry"), all, null,
+                    [66101u + i, "同名任务", (byte)2], null), i);
+            Set("chosen", 66101u); Set("chosenOwner", 5UL); Set("journalOwner", 5UL);
+            Set("selected", entriesForBatch.GetValue(0)!); Set("journal", entriesForBatch);
+            Write(Get("options"), "SkipWeaponQuests", false);
+            foreach (var verb in new[] { "start", "step", "lead" })
+            {
+                command("/wf", verb);
+                Check(T("Expedition").GetProperty("Requested", all)!.GetValue(expedition) is false &&
+                    ((string)Get("hint")).Contains("黑名单"), $"黑名单不通过 /wf {verb} 启动已接任务");
+            }
+            Set("dialog", Activator.CreateInstance(T("QuestInteraction"), all, null, [null, null, null], null)!);
+            Set("registeredStart", (5UL, 66102u));
+            toggleQuest(66102u, true);
+            Check(Get("registeredStart").Equals((0UL, 0u)), "移除已登记待启动的黑名单任务");
+            toggleQuest(66102u, false);
+            Set("deferredFollows", new HashSet<uint>());
+            T("Plugin").GetMethod("BeginBatch", all)!.Invoke(plugin, [entriesForBatch, false]);
+            var filteredQueue = Get("batch");
+            Check(Read(filteredQueue, "Total") is 1 && Read(Read(filteredQueue, "Current"), "Id") is 66102u &&
+                blockedTarget.GetValue(plugin) is false, "按编号跳过已接黑名单，不影响同名任务和无关行程");
+            Set("batch", null!);
+            Set("dialog", null!);
+            T("Expedition").GetMethod("Hold", all)!.Invoke(expedition, [66101u, modes.GetValue(0), "待复核"]);
+            Check(blockedTarget.GetValue(plugin) is true, "复核中也能识别被屏蔽的任务");
+            T("Expedition").GetMethod("Cancel", all)!.Invoke(expedition, ["模拟复核结束"]);
+            T("Expedition").GetMethod("Clear", all)!.Invoke(expedition, null);
+            command("/wf", "");
+            Render(840);
+            var acceptedList = Render(840).DC.ChildWindows[0];
+            ImGuiP.ActivateItem(ImGuiP.ImHashStr("###blacklist", acceptedList.GetID((void*)66101)));
+            Render(840); Render(840);
+            Check(!isBlocked(66101) && Get("chosen") is 66101u, "已接任务行按钮移出，不切换所选任务");
+            var acceptedDetail = Render(350).DC.ChildWindows[0];
+            ImGuiP.ActivateItem(ImGuiP.ImHashStr("###blacklist", acceptedDetail.GetID((void*)66101)));
+            Render(350); Render(350);
+            Check(isBlocked(66101) && Labels(350).Contains("移出黑名单"), "窄窗已接任务详情可加入黑名单");
+            toggleQuest(66101, false);
+            Set("chosen", 0u); Set("chosenOwner", 0UL); Set("journalOwner", 0UL);
+            Set("selected", null!); Set("journal", Array.CreateInstance(T("QuestEntry"), 0));
+            Write(Get("options"), "SkipWeaponQuests", true);
+            Set("hint", ""); Set("hintUntil", 0L);
             command("/wf", "");
             io.AddMousePosEvent(-100,-100);
             Render(840);
@@ -397,11 +466,11 @@ internal static unsafe class Program
                     var slot = Math.Min(Math.Clamp(root.Size.Y * .064f, 2.15f * em, 3.42f * em),
                         (root.Size.Y - brand - 2 * section - 4.95f * em) / pageCount);
                     return root.Pos + new Vector2(rail * .5f,
-                        brand + .13f * em + section * (index >= 3 ? 2 : 1) + slot * (index + .5f));
+                        brand + .13f * em + section * (index >= 4 ? 2 : 1) + slot * (index + .5f));
                 }
                 foreach (var (index, name, marker) in new[]
                     { (1,"All","任务完成情况"), (2,"Map","自动完成当前地图所有任务"),
-                        (3,"Settings","自动跳过所有对话"), (4,"Manual","已接任务支持按搜索结果批量执行"),
+                        (3,"Blacklist","任务黑名单"), (4,"Settings","自动跳过所有对话"), (5,"Manual","已接任务支持按搜索结果批量执行"),
                         (0,"Quests","下一步") })
                 {
                     var point = Tab(index);
@@ -415,7 +484,7 @@ internal static unsafe class Program
                         Check(context.OpenPopupStack.Size == 1, $"窄窗点击下拉导航 {name}");
                         ImGuiWindowPtr menu = context.OpenPopupStack[0].Window;
                         // Two group headings and a separator, as in the wide navigation.
-                        var group = index >= 3;
+                        var group = index >= 4;
                         float gap = .42f * em;
                         var choice = menu.DC.CursorStartPos + new Vector2(3 * em,
                             (index + (group ? 2 : 1)) * MathF.Floor(em + gap) + (group ? gap : 0) + .5f * em);
@@ -848,6 +917,30 @@ internal static unsafe class Program
                 Update("Text", ""); Update("Status", 0); Update("Area", (ushort)0);
                 Update("Group", ""); Update("Dirty", true);
                 var sub = Pane().DC.ChildWindows[0];
+                ImGuiP.ActivateItem(ImGuiP.ImHashStr("###blacklist", sub.GetID((void*)67000)));
+                Pane(); Pane();
+                Check(isBlocked(67000) && Visible().SequenceEqual(byLevel) && Labels(840).Contains("移出黑名单") &&
+                    Get("page").ToString() == name, $"{name} 直接屏蔽未接任务，保留目录和排序");
+                Set("page", Enum.Parse(Get("page").GetType(), "Blacklist"));
+                Pane(); Pane();
+                Check(Labels(840).Contains("任务0000") && Labels(350).Contains("#67000"), $"{name} 黑名单页显示名称和编号");
+                var blacklistFilter = Get("blacklistView");
+                void BlacklistSearch(string query)
+                {
+                    filters.GetField("Text", all)!.SetValue(blacklistFilter, query);
+                    filters.GetMethod("Restart", all)!.Invoke(blacklistFilter, null);
+                    Pane(); Pane();
+                }
+                BlacklistSearch("找不到的任务");
+                Check(Labels(840).Contains("没有符合条件"), $"{name} 黑名单单独按名称过滤");
+                BlacklistSearch("#67000");
+                var blockedRows = Pane().DC.ChildWindows[0];
+                ImGuiP.ActivateItem(ImGuiP.ImHashStr("###blacklist", blockedRows.GetID((void*)67000)));
+                Pane(); Pane();
+                Check(!isBlocked(67000) && Labels(840).Contains("暂无任务"), $"{name} 黑名单搜索编号后直接移出");
+                BlacklistSearch("");
+                Set("page", Enum.Parse(Get("page").GetType(), name));
+                Pane(); sub = Pane().DC.ChildWindows[0];
                 ImGuiP.ActivateItem(ImGuiP.ImHashStr("###entry", sub.GetID((void*)67000)));
                 Pane(); Pane();
                 var stack = (Stack<uint>)filters.GetField("Details", all)!.GetValue(view)!;
@@ -860,7 +953,7 @@ internal static unsafe class Program
                     planRows.SetValue(Activator.CreateInstance(T("QuestPlanRow"), all, null,
                         [d, (uint)(67000 + 4 * d), d == 0 ? "目标" : "前置甲", "需要全部完成", false, false], null), d);
                 var fakePlan = Activator.CreateInstance(T("QuestPlan"), all, null,
-                    [planRows, large.GetValue(large.Length - 5), "前置甲"], null);
+                    [planRows, large.GetValue(large.Length - 5), "前置甲", false], null);
                 var cache = T("QuestCatalog").GetField("lastPlan", all)!;
                 cache.SetValue(book, fakePlan);
                 var pathLabels = Labels(840);
@@ -968,8 +1061,8 @@ internal static unsafe class Program
             var activeQuest = Activator.CreateInstance(T("QuestEntry"), all, null, [42u, "测试", (byte)1], null)!;
             T("Expedition").GetMethod("Start", all)!.Invoke(expedition,
                 [activeQuest, 1UL, (ushort)132, modes.GetValue(0), 1000L, true]);
-            var note=T("Plugin").GetMethod("Note", all)!.CreateDelegate<Action<string,uint?>>(plugin);
-            for(int i=0;i<105;i++) note("步骤"+i, null);
+            var note = T("Plugin").GetMethod("Note", all)!.CreateDelegate<Action<string, uint?, string?>>(plugin);
+            for (int i = 0; i < 105; i++) note("步骤" + i, null, null);
             var history = (Queue<string>)Get("history");
             var entries = history.ToArray();
             Check(entries.Length == 100 && entries[0].EndsWith("步骤5", StringComparison.Ordinal) &&

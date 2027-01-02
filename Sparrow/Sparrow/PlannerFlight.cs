@@ -8,6 +8,9 @@ internal sealed partial class Terrain
     // live steering always query the scene on the framework thread.
     internal FlightField Flight(Vector3 goal,float tolerance,Vector3? start=null) => new(scene,goal,tolerance,[],start);
 
+    internal float FlightTurnCost(Vector3 from,Vector3 aim,Vector3 goal,float radius) =>
+        new FlightField(scene,goal,radius,null).Cost(from,aim,true);
+
     internal readonly struct FlightField(IProbe source, Vector3 goal, float tolerance,
         Dictionary<Vector3,float>? samples,Vector3? start=null)
     {
@@ -42,6 +45,58 @@ internal sealed partial class Terrain
         // Keep room to descend into the requested sphere. There is no
         // required minimum altitude at takeoff or inside a tight passage.
         private float Weight(Vector3 p) => Math.Clamp(Vector3.Distance(p,goal)-tolerance-2,0,1);
+
+        // A* can put all the height change into consecutive vertical cells.
+        // Spread that climb over the approach and exit if the entire incline
+        // has free body sweeps, clearance and no exposure. Keep the original
+        // climb intact in a shaft or under a ledge. Advance one edge per yield.
+        internal IEnumerable<byte> BlendClimbs(Terrain terrain,Vector3 origin,List<Vector3> path,IRisk risk)
+        {
+            Vector3 At(int i) => i<0 ? origin : path[i];
+            bool Steep(int i)
+            {
+                var v=At(i)-At(i-1);
+                return v.Y>1 && (v with { Y=0 }).LengthSquared()*4<v.Y*v.Y;
+            }
+            for(int i=0;i<path.Count;i++)
+            {
+                if (!Steep(i)) continue;
+                int top=i;
+                while (top+1<path.Count && top-i<4 && Steep(top+1)) top++;
+                bool approach=i>0 && At(i-1).Y>=At(i-2).Y-.1f;
+                bool exit=top+1<path.Count && At(top+1).Y>=At(top).Y-.1f;
+                // Try both sides first, then either side separately. A wall
+                // before a climb need not preclude a gentler exit above it.
+                for(int sides=3;sides>0;sides--)
+                {
+                    bool before=(sides&1)!=0, after=(sides&2)!=0;
+                    if (before && !approach || after && !exit) continue;
+                    int first=i-(before?1:0), last=top+(after?1:0);
+                    var a=At(first-1);
+                    var b=At(last);
+                    var delta=b-a;
+                    if (delta.Y<=0 || (delta with { Y=0 }).LengthSquared()*4<delta.Y*delta.Y) continue;
+                    int count=last-first+1;
+                    var prev=a;
+                    bool clear=true;
+                    for(int j=1;j<=count;j++)
+                    {
+                        var next=j==count ? b : Vector3.Lerp(a,b,(float)j/count);
+                        clear=risk.Cost(prev,next)<=.001f && terrain.Clear(prev,next,TravelMode.Flight) &&
+                            Cost(prev,next,true)<=.001f;
+                        yield return 0;
+                        if (!clear) break;
+                        prev=next;
+                    }
+                    if (!clear) continue;
+                    for(int j=1;j<count;j++)
+                        path[first+j-1]=Vector3.Lerp(a,b,(float)j/count);
+                    top=last;
+                    break;
+                }
+                i=top;
+            }
+        }
 
         internal float KnownPenalty(Vector3 p) =>
             samples!=null && samples.TryGetValue(p,out var value) ? Weight(p)*value : 0;

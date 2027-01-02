@@ -92,6 +92,17 @@ internal static partial class Program
             Run("接任务误开服务界面", ServiceWindowChecks);
             return 0;
         }
+        if (args is ["--talk-recovery"])
+        {
+            Run("同页对白重新核验", RepeatedTalk);
+            Run("对白无进展时处理当前任务", StalledTalkChecks);
+            return 0;
+        }
+        if (args is ["--indoor-landing"])
+        {
+            Run("室内任务同层转步行", IndoorLandingTests);
+            return 0;
+        }
         if (args is ["--npc-landing"])
         {
             Run("NPC 同层降落与换位", NpcLandingTests);

@@ -29,7 +29,7 @@ public sealed partial class Plugin
     {
         if (Executing || disposed || !catalog.Ready || catalogArea == 0 || catalogOwner == 0 ||
             catalogOwner != identity.ContentId || catalogArea != client.TerritoryType ||
-            target.Completed || catalog.Find(target.Id) != target) return;
+            target.Completed || IsBlacklisted(target.Id) || catalog.Find(target.Id) != target) return;
         // A guide click is for the displayed destination only. It must not
         // silently start travelling to a different branch if the journal changes.
         var destination = guide ? catalog.Plan(target.Id, false, true).Next?.Id ?? 0 : 0;
@@ -152,6 +152,7 @@ public sealed partial class Plugin
             nextQuest = path.Next;
             if (nextQuest == null)
             {
+                if (path.BlockedByBlacklist) { FinishMap(path.Reason); return false; }
                 if (WaitForUpdates(plan, rows, now)) return false;
                 if (path.Rows.Any(row => !row.Satisfied && catalog.Find(row.Id)?.Status == QuestStatus.Pending))
                 {
@@ -289,7 +290,7 @@ public sealed partial class Plugin
             return $"「{target.Name}」 · {reason}";
         var left = catalog.Rows.Where(q => q.Territory == plan.Area && !q.Completed &&
             q.Status != QuestStatus.Unobtainable).OrderBy(q => q.Status).ThenBy(q => q.Id).ToArray();
-        string Explain(CatalogQuest q) => plan.Skipped(q.Id) ??
+        string Explain(CatalogQuest q) => IsBlacklisted(q.Id) ? "已加入任务黑名单" : plan.Skipped(q.Id) ??
             (plan.Shelved(q.Id) ? "当前阶段需进入副本或对战区域" :
             q.WeaponTask && options.SkipWeaponQuests ? WeaponHint :
             q.Status == QuestStatus.SwitchJob && !options.QuestJobSwitch ? "未开启自动切换职业" :

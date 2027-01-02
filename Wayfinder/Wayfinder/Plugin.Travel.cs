@@ -272,6 +272,9 @@ public sealed partial class Plugin
         internal Vector3 Point = goal.Position;
         internal Vector3? HuntPoint;
         internal NpcLanding? Npc;
+        internal Objective? WalkInTarget;
+        internal NpcLanding? WalkInPlan;
+        internal Vector3? WalkVia;
         internal long SettledSince, ProbeWait;
         internal long NextCenterCheck;
         internal bool WasAirborne;
@@ -487,7 +490,7 @@ public sealed partial class Plugin
             {
                 if (now - trip.LastAction >= 1200)
                 {
-                    if (trip.Npc is { } plan && !plan.Aligned(position, LandingGeometry.Probe))
+                    if (trip.Npc is { } plan && !plan.Aligned(position, LandingProbe(plan)))
                     {
                         RejectLanding(trip, "实际悬停点下方没有确认同层支撑", landed: false);
                         return;
@@ -522,11 +525,63 @@ public sealed partial class Plugin
         {
             if (!wet && !trip.BeforeTransfer && trip.HuntPoint == null && !trip.Landing &&
                 trip.Adjustments == 0 && ResumeFlight(trip, now)) return;
-            var walk = wet || trip.BeforeTransfer || trip.HuntPoint.HasValue
+            var walkGoal = target;
+            if (trip.WalkInTarget is { } indoor)
+            {
+                if (ride.Flying || ride.InWater || LiveLandingTarget(indoor) is not { } live ||
+                    Vector3.DistanceSquared(live.Position, indoor.Position) > 1)
+                {
+                    Recover("步行途中目标或环境变化，重新核对。", failure: false);
+                    return;
+                }
+                if (trip.WalkInPlan is not { } entry || !entry.Matches(RecoveryKey, live))
+                {
+                    Recover("步行目标或任务阶段变化，重新核对。", failure: false);
+                    return;
+                }
+                walkGoal = live;
+                // A wall can be closer than the ordinary arrival radius. Hand
+                // interaction back only when the client and line of sight agree.
+                if (Vector3.DistanceSquared(position, live.Position) <= 2.85f * 2.85f &&
+                    LandingGeometry.ClearAim(position, live.Position) && dialog.CanReach(live))
+                {
+                    if (!nav.CanReleaseAtGoal(position, now, retarget: true))
+                    { Recover("步行路线已被接管，重新核对。", failure: false); return; }
+                    nav.StopForInteraction(now);
+                    npcLanding = null;
+                    trip.Landing = true;
+                    LandingNote($"目标 {live.DataId} · 已从开阔落点步行到可交互位置，交互前复核任务。");
+                    return;
+                }
+            }
+            var walk = trip.WalkVia is { } via ? nav.Move(position, via, 1f, now)
+                : wet || trip.BeforeTransfer || trip.HuntPoint.HasValue
                 ? nav.Move(position, target, now, liveHunt: trip.HuntPoint.HasValue)
-                : MoveQuestGround(target, now, offer);
-            if (walk == TravelState.Arrived) trip.Landing = true;
-            else if (walk == TravelState.Blocked && nav.Exhausted) Fail(nav.Status);
+                : MoveQuestGround(walkGoal, now, offer, walkIn: trip.WalkInTarget != null);
+            if (walk == TravelState.Arrived && trip.WalkVia != null)
+            {
+                trip.WalkVia = null;
+                Note("已到另一侧接近点，继续步行寻找原目标。");
+            }
+            else if (walk == TravelState.Arrived)
+            {
+                if (trip.WalkInTarget != null) npcLanding = null;
+                trip.Landing = true;
+            }
+            else if (walk == TravelState.Blocked && nav.Exhausted)
+            {
+                var reason = nav.Status;
+                if (trip.WalkInPlan is { } plan && !nav.ManualMovement && !ride.Mounted &&
+                    !flags[ConditionFlag.InCombat] && nav.CanReleaseAtGoal(position, now, retarget: true) &&
+                    plan.OtherEntrance(position, LandingGeometry.WalkInPad) is { } nextPad)
+                {
+                    nav.StopForInteraction(now);
+                    nav.AvoidRealmForWalk();
+                    trip.WalkVia = nextPad;
+                    LandingNote($"目标 {walkGoal.DataId} · 步行路线未能接近目标，改查另一侧，距接近点 {Vector3.Distance(position, nextPad):F0} 米。{reason}", true);
+                }
+                else Fail(reason);
+            }
             else if (walk == TravelState.Blocked) Recover(nav.Status, failure: false);
             else Note(nav.Status);
             return;
@@ -1078,7 +1133,8 @@ public sealed partial class Plugin
                         !trip.FerryUsed && !taxi && !ride.Transition && !actor.IsCasting && !ferry.Occupied &&
                         !crystals.ConfirmPending && !dialog.InEvent && !dialog.RecoveryWindow;
                     if (localMotion && !ride.Mounted && !ride.Flying && !ride.InWater &&
-                        run.Mode != RouteMode.Lead && Expedition.CanAct(trip.Target, area) && dialog.CanReach(trip.Target))
+                        (run.Mode != RouteMode.Lead || Expedition.NeedsNativeRange(trip.Target)) &&
+                        Expedition.CanAct(trip.Target, area) && dialog.CanReach(trip.Target))
                     {
                         nav.StopForInteraction(now);
                         if (ReadyAfterStop(now)) Resume(now);

@@ -7,6 +7,23 @@ internal static class RouteChangeChecks
     {
         public float Cost(Vector3 from, Vector3 to) => from.X==2 || to.X==2 ? 3f : 0;
     }
+    private sealed class LevelPad : IProbe
+    {
+        public bool Cast(Vector3 origin,Vector3 direction,float distance,out Vector3? hit)
+        {
+            // The clearance probe weights the distance of the actual
+            // intersection to the landing site, including an oblique ray.
+            float t=direction.Y<0 ? -origin.Y/direction.Y : float.PositiveInfinity;
+            hit=t>=0 && t<=distance ? origin+direction*t : null;
+            return true;
+        }
+    }
+
+    private sealed class Fence : IRisk
+    {
+        public float Cost(Vector3 from,Vector3 to) => from.X>2 && to.X<=2 ? 1 : 0;
+    }
+
     internal static void Run(Action<bool,string> check)
     {
         var open=new Terrain(new World());
@@ -69,6 +86,48 @@ internal static class RouteChangeChecks
         check(!flag.Touchdown(flag.FlightGoal,false,true) && !flag.Touchdown(target,true,true) &&
             flag.Touchdown(target,false,true) && flag.Since==600 && flag.GroundCheckAt==740 && t.GroundCheckAt==null,
             "a pending ground check keeps its own start time and needs a dry landing on this flag's pad");
+        var air=new Terrain(new LevelPad());
+        var approach=new Vector3(10,5,0);
+        var flagPad=new AirTransfer(here,1.5f) {LandAtFlag=true};
+        flagPad.ApproachFlag(here,300);
+        check(!flagPad.CanGlide(Vector3.UnitY*3,301) && !flagPad.CanGlide(new(4,9,0),301) &&
+            !flagPad.CanGlide(new(11,1,0),301) && !flagPad.CanGlide(new(12,0,0),301) &&
+            !flagPad.CanGlide(new(float.NaN),301),"vertical, steep, low or unknown approach retains verified hover");
+        var obstacle=new Terrain(new World(wall:true));
+        check(!flagPad.BeginGlide(approach,here,air,new Fence(),320,out _) &&
+            flagPad.Stage==AirTransfer.Step.Approach,"late threat blocks descent before the first steering input");
+        check(!flagPad.BeginGlide(approach,here,new Terrain(new World(broken:true)),safe,500,out _) &&
+            !flagPad.BeginGlide(approach,here-Vector3.UnitY*2,open,safe,660,out _),
+            "no glide through unloaded terrain or toward a different floor");
+        check(flagPad.BeginGlide(approach,here,air,safe,820,out var aim) &&
+            flagPad.Stage==AirTransfer.Step.Descend && flagPad.Gliding && aim.X is >0 and <10 &&
+            aim.Y is >3.75f and <5 && flagPad.Goal==here && flagPad.Radius==1.5f,
+            "clear full approach starts a shallow descent and preserves the ticket destination");
+        var near=approach;
+        bool continuous=true;
+        for(int i=0;i<90 && !flagPad.AtPad(near);i++)
+        {
+            if(!flagPad.GuideGlide(near,here,air,safe,out var next) || !(next.Y<near.Y && next.X<near.X))
+            { continuous=false;break; }
+            near+=Vector3.Normalize(next-near)*.22f;
+        }
+        check(continuous && flagPad.AtPad(near) && !flagPad.Touchdown(near,true,true) &&
+            !flagPad.Touchdown(near,false,false) && flagPad.Touchdown(near,false,true),
+            "moving glide aim converges on the pad but still requires dry touchdown");
+        check(!flagPad.GuideGlide(new(3,1.8f,0),here,air,new Fence(),out _) &&
+            !flagPad.GuideGlide(new(7,4,3),here,open,safe,out _),
+            "live hazard and lateral drift invalidate an accepted glide");
+        flagPad.AbandonGlide();
+        check(!flagPad.CanGlide(approach,2000) && !flagPad.Gliding && flagPad.Stage==AirTransfer.Step.Approach,
+            "replan the hover approach at most once on this pad");
+        var other=new AirTransfer(new(10,0,0),1.5f) {LandAtFlag=true};
+        other.ApproachFlag(other.Goal,0);
+        check(!other.BeginGlide(new(0,5,0),other.Pad,obstacle,safe,200,out _) && !other.Gliding,
+            "blocked body sweep rejects a low slanted approach");
+        var normal=new AirTransfer(here,1.5f);
+        normal.Candidates([Option(3)],false,here,safe,false);
+        check(normal.Next(p=>p,2000) && !normal.CanGlide(approach,2001),
+            "ordinary unflagged flight never inherits flag descent");
         var experience=new SpatialExperience();
         experience.Bind(1,2,3,TravelMode.Flight);
         var start=Vector3.UnitY*6;

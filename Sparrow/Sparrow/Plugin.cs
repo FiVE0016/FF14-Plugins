@@ -18,6 +18,8 @@ public sealed class Settings : IPluginConfiguration
     public int Version { get; set; } = 1;
     public bool Avoid = true, UseSites = true, AllowIpc = true;
     public bool RecordRoutes = true;
+    public bool ShowMapSamples;
+    public long CorrectionsClearedAt { get; set; }
     public RoutePreference Preference { get; set; } = RoutePreference.Fastest;
     public Dictionary<string,uint>? UiColors { get; set; }
     public float Radius = 15f, Margin = 3f;
@@ -175,6 +177,9 @@ public sealed partial class Plugin : IDalamudPlugin
             var retarget = pi.GetIpcProvider<ulong, Vector3, bool>("Sparrow.Retarget");
             retarget.RegisterFunc(Retarget);
             unregister.Push(retarget.UnregisterFunc);
+            var refineFlight = pi.GetIpcProvider<ulong, Vector3, float, bool>("Sparrow.RefineFlight");
+            refineFlight.RegisterFunc(RefineFlight);
+            unregister.Push(refineFlight.UnregisterFunc);
             var state = pi.GetIpcProvider<ulong, int>("Sparrow.State");
             state.RegisterFunc(id => !framework.IsInFrameworkUpdateThread || id == 0 ? 0 :
                 id == ticket && ActiveLeg ? (int)Phase.Active : history.GetValueOrDefault(id));
@@ -287,6 +292,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 break;
             case "flag" when inspect:
                 if (CurrentPin() is not { } flag) { message = "请先在地图上插旗"; return; }
+                radius = mode==TravelMode.Ground ? 1f : 1.5f;
                 var near = flag.AtHeight(me.Position.Y);
                 if (flag.Territory != client.TerritoryType)
                 {
@@ -372,6 +378,11 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void Finish(Phase state, string reason)
     {
+        if (state==Phase.Nearby && (route is not { PreciseFlag:true } || !FlagOnGround))
+        {
+            state=Phase.Failed;
+            reason="未核实旗标附近的可站立地面";
+        }
         RecordRoute(state,reason);
         DropTransfer();
 #if JOURNAL
@@ -393,9 +404,9 @@ public sealed partial class Plugin : IDalamudPlugin
         if (!preview && JourneyJournal.Active)
         {
             if (settings.RecordRoutes)
-                JourneyJournal.Motion(state == Phase.Arrived ? "到达" : state == Phase.Cancelled ? "让出" : "受阻",
+                JourneyJournal.Motion(state == Phase.Arrived ? "到达" : state == Phase.Nearby ? "仅到附近" : state == Phase.Cancelled ? "让出" : "受阻",
                     (external ? "外部导航" : "自主导航") + " · " + recordedReason);
-            JourneyJournal.End(state==Phase.Arrived?"导航到达":state==Phase.Cancelled?"导航让出":"导航受阻",recordedReason,state==Phase.Failed);
+            JourneyJournal.End(state==Phase.Arrived?"导航到达":state==Phase.Nearby?"导航仅到附近":state==Phase.Cancelled?"导航让出":"导航受阻",recordedReason,state==Phase.Failed);
         }
 #endif
         activity.Dispose();
@@ -452,6 +463,8 @@ public sealed partial class Plugin : IDalamudPlugin
         }
     }
 
+    partial void UpdateCorrections(long now);
+
     private void Update(IFramework _)
     {
         try
@@ -459,6 +472,7 @@ public sealed partial class Plugin : IDalamudPlugin
             long now = Environment.TickCount64;
             if (Interlocked.Exchange(ref stopRequested,0) != 0) { StopRequested(); return; }
             CheckNavigationOwner();
+            UpdateCorrections(now);
             if (!client.IsLoggedIn || client.IsPvP || flags[ConditionFlag.LoggingOut] ||
                 flags[ConditionFlag.BetweenAreas] || flags[ConditionFlag.BetweenAreas51]) spatial.Clear();
             if (obstacles.Bound)
@@ -471,6 +485,8 @@ public sealed partial class Plugin : IDalamudPlugin
             if (savedAt != 0 && now >= savedAt) { savedAt = 0; pi.SavePluginConfig(settings); }
             ReportZone();
             UpdateAtlas(now);
+            terrain.LiveMesh = client.TerritoryType == atlasZone ? atlas : null;
+            terrain.Riding = flags[ConditionFlag.Mounted] && !shortPvp && !boundGround;
             ReadMaps();
             TickCalculation(now);
             if (Interlocked.Exchange(ref pending, null) is { } request) Request(request);
@@ -519,12 +535,17 @@ public sealed partial class Plugin : IDalamudPlugin
                 long until = route.GroundDeadline(position,Capture(),now,paused);
                 if (until > now) { drive.LimitGround(until); return; }
             }
+            if (sceneState == SceneState.Streaming && !wait.Lost && sceneStep is SceneStep.Brief or SceneStep.Pause &&
+                !preview && !refresh && !boundGround && !shortPvp && wasFlying && flying && drive.Driving &&
+                !flags[ConditionFlag.Diving] && !flags[ConditionFlag.InCombat] && route.Mode == TravelMode.Flight)
+            {
+                var until = route.FlightDeadline(position, Capture(), now, paused);
+                if (until > now) { drive.LimitFlight(until); return; }
+            }
             switch (sceneStep)
             {
                 case SceneStep.Brief:
-                    if (!preview && !refresh && wasFlying && flying && route.CanCoast(position, Capture(), now))
-                        drive.LimitFlight(wait.Deadline);
-                    else drive.Pause();
+                    drive.Pause();
                     return;
                 case SceneStep.Pause:
                     drive.Pause();
@@ -541,7 +562,10 @@ public sealed partial class Plugin : IDalamudPlugin
                 case SceneStep.Resume:
                     // A short counter pulse does not invalidate every verified
                     // turn or a search in progress. Check the next leg first.
-                    refresh |= wait.Lost || paused > 600 || route.Mode != TravelMode.Ground || surface;
+                    // Keep the prepared leg across a short same-scene pulse.
+                    // Tick revalidates the live segment before issuing any new aim.
+                    refresh |= wait.Lost || paused > 600 || surface ||
+                        route.Mode != TravelMode.Ground && !(wasFlying && flying && route.Mode == TravelMode.Flight);
                     if (waitingForScene) log.Information("[SPARROW] 场景恢复，等待 {Pause} 毫秒，复核前路", paused);
                     break;
             }
@@ -581,6 +605,9 @@ public sealed partial class Plugin : IDalamudPlugin
                     else drive.Pause();
                     return;
                 }
+                route.PreciseFlag = !preview && !surface && !shortPvp && !boundGround &&
+                    (trip is { Stage:Segment.Goal, Flag:true, Radius:<=1f } ||
+                     transfer is { LandAtFlag:true, Stage:AirTransfer.Step.WalkIn });
                 PlanArea(now);
                 route.Tick(position, risk, now, revalidate, paused);
             }

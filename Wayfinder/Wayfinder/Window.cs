@@ -138,12 +138,14 @@ public sealed partial class Plugin
             ImGui.BeginChild(page switch
             {
                 View.Settings => "##settings", View.All => "##allQuests",
+                View.Blacklist => "##blacklist",
                 View.Map => "##mapQuests", View.Records => "##recordsPage", _ => "##manual"
             }, new Vector2(width,h), true, page is View.Settings or View.Records ? ImGuiWindowFlags.None : CatalogFixed);
             try
             {
                 if (page == View.Manual) GuideTabs.Draw(ref manualTab, guide, Features, ReleaseHistory);
                 else if (page == View.Settings) SettingsPage(em);
+                else if (page == View.Blacklist) BlacklistPage(em);
                 else if (page == View.Records) EventList();
                 else if (page is View.Map or View.All) CatalogPage(page == View.Map, em);
             }
@@ -192,21 +194,26 @@ public sealed partial class Plugin
         {
             StatusLine(Footer(wide), width, selected == null || context != "" ? Gold : Quiet);
             var cell = MathF.Floor((width - 2 * gap.X) / 3);
-            RunButton(RouteMode.Lead, cell, em);
-            ImGui.SameLine();
-            RunButton(RouteMode.OneStep, cell, em);
-            ImGui.SameLine();
-            ImGui.PushStyleColor(ImGuiCol.Button, WindowColors.Selected);
-            try { RunButton(RouteMode.Continuous, width - 2 * (cell + gap.X), em); }
-            finally { ImGui.PopStyleColor(); }
+            ImGui.BeginDisabled(selected != null && IsBlacklisted(selected.Id));
+            try
+            {
+                RunButton(RouteMode.Lead, cell, em);
+                ImGui.SameLine();
+                RunButton(RouteMode.OneStep, cell, em);
+                ImGui.SameLine();
+                ImGui.PushStyleColor(ImGuiCol.Button, WindowColors.Selected);
+                try { RunButton(RouteMode.Continuous, width - 2 * (cell + gap.X), em); }
+                finally { ImGui.PopStyleColor(); }
+            }
+            finally { ImGui.EndDisabled(); }
 
-            ImGui.BeginDisabled(!journal.Any(Matches));
+            ImGui.BeginDisabled(!journal.Any(q => Matches(q) && !IsBlacklisted(q.Id)));
             try
             {
                 if (ImGui.Button("自动完成列表内所有任务", new Vector2(width, 2.05f * em))) StartBatch();
             }
             finally { ImGui.EndDisabled(); }
-            if (ImGui.IsItemHovered()) WrappedTip("按当前搜索结果依次连续执行，沿用传送、费用与交付设置。暂时做不了的保留在日志里。");
+            if (ImGui.IsItemHovered()) WrappedTip("按当前搜索结果依次连续执行，跳过黑名单任务。沿用传送、费用与交付设置。暂时做不了的保留在日志里。");
             ImGui.SetNextWindowSizeConstraints(new Vector2(15 * em, 5 * em), new Vector2(23 * em, 17 * em));
             if (ImGui.BeginPopup("##pickQuest"))
             {
@@ -246,6 +253,7 @@ public sealed partial class Plugin
         }
         if (context.Length != 0) return context;
         if (run.Active) return run.Status;
+        if (IsBlacklisted(selected.Id)) return BlacklistHint;
         if (SkipWeapon(selected.Id)) return WeaponHint;
         if (run.ForMode(RouteMode.Continuous, goals, zone, position) == null)
             return "可以启动，自动接续剧情并查找目标。";
@@ -288,24 +296,29 @@ public sealed partial class Plugin
     {
         Section("已接任务", "只读取当前角色已接取的普通任务。选择任务只更新预览，不会启动角色。执行期间先停止再切换。");
         var count = 0;
-        ImGui.BeginDisabled(Executing);
-        try
+        if (search)
         {
-            if (search)
+            ImGui.BeginDisabled(Executing);
+            try
             {
                 var term = filter;
                 ImGui.SetNextItemWidth(-1);
                 if (ImGui.InputTextWithHint("##filter", "任务名或编号", ref term, 96)) Filter(term);
             }
-            foreach (var q in journal)
+            finally { ImGui.EndDisabled(); }
+        }
+        foreach (var q in journal)
+        {
+            if (!Matches(q)) continue;
+            count++;
+            ImGui.PushID((int)q.Id);
+            try
             {
-                if (!Matches(q)) continue;
-                count++;
-                ImGui.PushID((int)q.Id);
+                ImGui.BeginDisabled(Executing);
                 try
                 {
-                    var label=SkipWeapon(q.Id)?q.Name+"  ·  已跳过":q.Name;
-                    if (ImGui.Selectable(label, chosen == q.Id, ImGuiSelectableFlags.None, new Vector2(0, ImGui.GetFontSize() * 1.37f))) Select(q.Id);
+                    var label = SkipWeapon(q.Id) ? q.Name + "  ·  已跳过" : q.Name;
+                    if (ImGui.Selectable(label, chosen == q.Id, ImGuiSelectableFlags.None, BlacklistRowSize(ImGui.GetFontSize() * 1.37f))) Select(q.Id);
                     if (chosen == q.Id)
                     {
                         var min = ImGui.GetItemRectMin();
@@ -314,10 +327,11 @@ public sealed partial class Plugin
                     }
                     if (ImGui.IsItemHovered()) WrappedTip($"{q.Name}  ·  {q.Id}");
                 }
-                finally { ImGui.PopID(); }
+                finally { ImGui.EndDisabled(); }
+                BlacklistButton(q.Id);
             }
+            finally { ImGui.PopID(); }
         }
-        finally { ImGui.EndDisabled(); }
         if (count == 0) ImGui.TextWrapped(journal.Length == 0 ? "暂无可读取的普通任务。" : "没有匹配的任务。");
     }
 
@@ -327,6 +341,10 @@ public sealed partial class Plugin
         if (selected is { } quest)
         {
             ImGui.TextColored(Gold, quest.Name);
+            ImGui.PushID((int)quest.Id);
+            try { BlacklistButton(quest.Id, false); }
+            finally { ImGui.PopID(); }
+            if (IsBlacklisted(quest.Id)) ImGui.TextWrapped(BlacklistHint);
             ImGui.TextColored(Quiet, $"#{quest.Id}     阶段 {quest.Sequence}     已确认变化 {run.Steps} 次");
         }
         ImGui.TextWrapped(run.Status);
@@ -339,13 +357,14 @@ public sealed partial class Plugin
         if (run.Active && lastEvent.Length > 0 && lastEvent != run.Status) ImGui.TextWrapped(lastEvent);
         Section("下一步", "仅带路到目标附近。单步执行到首次确认进度变化。连续执行可自动接续后续任务。传送和换区不消耗单步次数。" + StopHelp + "已被游戏接受的传送可能仍会完成。");
         var standard = run.ForMode(RouteMode.Continuous, goals, zone, position);
-        if (!run.Active && standard != null && !Expedition.CanAct(standard, standard.Territory))
+        var blocked = selected != null && IsBlacklisted(selected.Id);
+        if (!blocked && !run.Active && standard != null && !Expedition.CanAct(standard, standard.Territory))
             ImGui.TextColored(Gold, "连续执行会先到标记处，等任务进度更新后继续。");
         var best = run.Locked ?? standard ?? run.ForMode(RouteMode.Lead, goals, zone, position);
-        if (!run.Active && standard == null && best != null)
+        if (!blocked && !run.Active && standard == null && best != null)
             ImGui.TextColored(Gold, "可先带路，连续执行会根据现场变化继续寻找目标。");
-        if (selected != null && goals.Length == 0) ImGui.TextWrapped("当前没有地点，仍可启动。会接续打开的剧情，并从任务栏、地图与现场查找目标。");
-        if (best == null && goals.Length > 0) ImGui.TextWrapped("连续执行会按当前换区设置核对候选地点和现场对象，目标可用后自动继续。");
+        if (!blocked && selected != null && goals.Length == 0) ImGui.TextWrapped("当前没有地点，仍可启动。会接续打开的剧情，并从任务栏、地图与现场查找目标。");
+        if (!blocked && best == null && goals.Length > 0) ImGui.TextWrapped("连续执行会按当前换区设置核对候选地点和现场对象，目标可用后自动继续。");
         if (best != null && best.Territory != zone)
         {
             ImGui.TextColored(Gold, $"{Region(zone)} → {Region(best.Territory)}");
@@ -389,6 +408,7 @@ public sealed partial class Plugin
     {
         Section("任务与执行");
         ImGui.TextWrapped("已接任务支持按搜索结果批量执行。「当前地图」按接取地统计，自动执行覆盖整张地图，不受浏览筛选影响。");
+        ImGui.TextWrapped("在任务行或详情点击「加入黑名单」，所有角色都会跳过该任务。已接任务保留在游戏日志中，仍能手动完成。在「任务黑名单」按名称或编号查找并移出。副本解锁入口单独由设置控制。");
         ImGui.TextWrapped("点任务名查看前置，点「展开」逐项查看受阻后续。可以只前往发放人，也可让罗盘完成前置并继续目标。确认图标、任务和发放人都匹配后才会接取。切换职业与清图时追溯外地前置需在设置中分别开启。「统计」可查看各资料片、地图、分类和上轮清图结果。副本解锁入口按现场标记单列。开启「自动处理副本解锁菜单」后清图会一并处理，不会报名。");
         ImGui.TextWrapped("选择一项已接任务，查看地点和判断依据。「仅带路」到达后停止，「单步执行」推进一次任务进度，「连续执行」可自动接续后续任务。");
         Section("导航与交通");
@@ -402,6 +422,16 @@ public sealed partial class Plugin
 
     private static void ReleaseHistory()
     {
+        Section("1.0.0.122   ·   分组搜索与室内路线");
+        ImGui.TextWrapped("优先寻找当前还缺的任务物件，按实际布置和现场对象选点。接近路线受阻时改查其他方向。执行记录显示目标、依据、失败原因和接下来的动作。");
+        Section("1.0.0.121   ·   步行接近室内目标");
+        ImGui.TextWrapped("任务目标在遮挡下或飞行多次受阻时，先寻找同层开阔落点。着陆并下马后，沿地面路线接近原目标，重新确认交互范围。");
+        Section("1.0.0.120   ·   搜索区任务道具");
+        ImGui.TextWrapped("搜索区只要求对一个目标使用道具时，即使任务没有显示数量，也会核实任务说明、道具和目标位置，抵达后再确认现场对象。");
+        Section("1.0.0.119   ·   剧情和飞行接续");
+        ImGui.TextWrapped("普通对白收起后又出现时，重新核实任务和对话人物。仍无进展的任务本轮暂放。搭配 SPARROW 0.2.0.32 可提前核对落点，减少飞到人物附近时的停顿。");
+        Section("1.0.0.118   ·   任务黑名单");
+        ImGui.TextWrapped("可在全部任务、当前地图、已接任务或前置列表中加入黑名单。已接和未接任务均可排除，任务进度与完成率仍以游戏为准。");
         Section("1.0.0.115   ·   执行记录");
         ImGui.TextWrapped("执行记录默认在主窗口显示。可在设置中改为独立窗口，两种模式共用记录，切换不影响任务。");
         Section("1.0.0.103   ·   阅读速度");

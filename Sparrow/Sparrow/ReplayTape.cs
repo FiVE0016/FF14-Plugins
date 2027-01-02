@@ -9,9 +9,17 @@ internal enum Motion
     Combat=64, Loading=128, Risk=256, Slide=512, Fixed=1024
 }
 
+// Sparse, non-identifying evidence. Old tapes remain useful for diagnostics
+// but never supply costs without a scene, instance and a verified edge.
+internal sealed record RoadEvidence(uint Instance,int Mesh,Vector3 To);
+
 internal sealed record ReplayFrame(int Ms,Vector3 Position,Vector3 Goal,Vector3? Aim,
     int Plan,int Next,string Mode,Motion Flags,string Status,string Event,bool Alert,
-    Vector3? Landing,Vector3? Block,float? GroundY,int Replans,int Threats,string Source="");
+    Vector3? Landing,Vector3? Block,float? GroundY,int Replans,int Threats,string Source="")
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RoadEvidence? Edge {get;init;}
+}
 
 internal sealed record ReplayTape(string Id,long UtcMs,uint Zone,string Source,string Result,bool Fault,
     ReplayFrame[] Frames,Vector3[][] Plans,int Format=1)
@@ -33,6 +41,8 @@ internal sealed record ReplayTape(string Id,long UtcMs,uint Zone,string Source,s
                 f.Aim is {} a && !Point(a) || f.Landing is {} l && !Point(l) || f.Block is {} b && !Point(b) ||
                 f.Plan< -1 || f.Plan>=Plans.Length || f.Next<0 || f.Plan>=0 && f.Next>Plans[f.Plan].Length ||
                 f.Mode is not {Length: <=32} || f.Status is not {Length: <=300} || f.Event is not {Length: <=512} ||
+                f.GroundY is {} y && !float.IsFinite(y) ||
+                f.Edge is {} e && (f.Block is null || !Point(e.To) || e.Mesh<=0) ||
                 f.Source is {Length: >32})
                 return false;
             last=f.Ms;
@@ -78,6 +88,7 @@ internal sealed class ReplayRecorder(uint zone,string source,long start)
     internal bool Any=>frames.Count>0;
     internal string Id=>id;
     internal ReplayFrame Latest=>frames[^1];
+    internal RoadHistory.Sample? Evidence=>RoadHistory.Read(zone,id,utc,Latest);
     internal string InputSource="";
 #if JOURNAL
     internal string Inputs="";
@@ -86,7 +97,7 @@ internal sealed class ReplayRecorder(uint zone,string source,long start)
     internal bool Due(long now)=>now-start>=checkpoint+15000;
     internal bool Sample(long now,Vector3 position,Vector3 goal,Vector3? aim,
         IReadOnlyList<Vector3> plan,int next,string mode,Motion flags,string status,string note,
-        bool alert,Vector3? landing,Vector3? block,float? groundY,int replans,int threats,bool force=false)
+        bool alert,Vector3? landing,Vector3? block,float? groundY,int replans,int threats,bool force=false,RoadEvidence? edge=null)
     {
         if(!float.IsFinite(position.LengthSquared()) || !float.IsFinite(goal.LengthSquared())) return false;
         var prior=Any?frames[^1]:null;
@@ -168,7 +179,7 @@ internal sealed class ReplayRecorder(uint zone,string source,long start)
 #endif
         if(text.Length>500) text=text[..500];
         frames.Add(new(ms,position,goal,aim,path,path<0?0:Math.Clamp(next,0,plans[path].Length),
-            mode,flags,status,text,alert,expected,block,groundY,replans,threats,InputSource));
+            mode,flags,status,text,alert,expected,block,groundY,replans,threats,InputSource) {Edge=edge});
         if(landing==null && (flags&Motion.Jump)==0) expected=null;
         fault|=alert;
         return true;
@@ -178,5 +189,159 @@ internal sealed class ReplayRecorder(uint zone,string source,long start)
     {
         checkpoint=frames[^1].Ms;
         return new(id,utc,zone,source,result,fault,frames.ToArray(),plans.ToArray());
+    }
+}
+
+// Diagnostic summaries are built off the UI thread, once per history load.
+// Group nearby events but keep stacked floors and territories separate.
+internal static class ReplayAnalysis
+{
+    internal sealed class Site(ReplayTape tape,int frame,Vector3 point)
+    {
+        internal readonly ReplayTape Tape=tape;
+        internal readonly int Frame=frame;
+        internal readonly Vector3 Point=point;
+        internal int Blocks,Replans,Disagreements,Levels;
+        internal readonly HashSet<string> Runs=[];
+        internal int Score=>Blocks*3+Replans+Disagreements*2+Levels*2+Runs.Count;
+    }
+
+    internal static Site[] Scan(IEnumerable<ReplayTape> history)
+    {
+        Dictionary<(uint Zone,int X,int Y,int Z),Site> cells=[];
+        foreach(var t in history.OrderByDescending(t=>t.UtcMs))
+        {
+            int since=-1;
+            bool counted=false;
+            var frames=t.Frames;
+            for(int i=0;i<frames.Length;i++)
+            {
+                var f=frames[i];
+                var prev=i>0?frames[i-1]:null;
+                bool blocked=f.Block!=null;
+                bool ground=f.Mode=="地面" && (f.Flags & (Motion.Fly|Motion.Dive|Motion.Swim|Motion.Loading|Motion.Jump))==0;
+                bool disagreement=ground && blocked && (prev?.Status.StartsWith("沿本区",StringComparison.Ordinal)==true ||
+                    f.Status.StartsWith("现场绕过障碍",StringComparison.Ordinal));
+                bool replan=prev!=null && f.Replans>prev.Replans;
+                // A brief discrepancy can come from stairs or a cached sample.
+                // Count one sustained mismatch once, not every frame of it.
+                var delta=f.Position-f.Goal;
+                bool mismatch=ground && (f.GroundY is {} y && Math.Abs(f.Position.Y-y)>.85f ||
+                    Math.Abs(delta.Y)>2 && delta.X*delta.X+delta.Z*delta.Z<2.25f);
+                if(!mismatch || prev!=null && f.Ms-prev.Ms>450) { since=-1; counted=false; }
+                if(mismatch && since<0) since=f.Ms;
+                bool level=mismatch && !counted && f.Ms-since>=450;
+                counted|=level;
+                if(!blocked && !replan && !level) continue;
+                Vector3 p=f.Block??f.Position;
+                int x=(int)MathF.Floor(p.X/2), yCell=(int)MathF.Floor(p.Y), z=(int)MathF.Floor(p.Z/2);
+                Site? site=null;
+                float nearest=4;
+                for(int h=yCell-1;h<=yCell+1;h++)
+                for(int a=x-1;a<=x+1;a++)
+                for(int b=z-1;b<=z+1;b++)
+                {
+                    if(!cells.TryGetValue((t.Zone,a,h,b),out var test) || Math.Abs(test.Point.Y-p.Y)>=1) continue;
+                    float d=Vector3.DistanceSquared(p,test.Point);
+                    if(d<nearest) {nearest=d;site=test;}
+                }
+                if(site==null)
+                {
+                    // The same 2 m bin can span more than 2 m diagonally.
+                    if(!cells.TryGetValue((t.Zone,x,yCell,z),out site))
+                        cells.Add((t.Zone,x,yCell,z),site=new(t,i,p));
+                }
+                site.Runs.Add(t.Id);
+                if(blocked) site.Blocks++;
+                if(replan) site.Replans++;
+                if(disagreement) site.Disagreements++;
+                if(level) site.Levels++;
+            }
+        }
+        return cells.Values.OrderByDescending(s=>s.Score).ThenByDescending(s=>s.Tape.UtcMs).ToArray();
+    }
+}
+
+// A hint can only make one direction slightly more expensive. It is
+// eligible after distinct journeys, then must still pass a fresh local
+// collision check. No outcome is a command, destination or hard exclusion.
+internal sealed class RoadHistory
+{
+    internal readonly record struct Location(uint Zone,uint Instance,int Mesh);
+    internal readonly record struct Sample(Location Place,string Id,long Time,Vector3 From,Vector3 To,Vector3 Direction);
+    private readonly List<Sample> samples=[];
+    private const long Lifetime=60*60_000;
+    internal int Count=>samples.Count;
+
+    internal static Sample? Read(uint zone,string id,long start,ReplayFrame f)
+    {
+        if(f.Edge is not {} edge || f.Block is not {} from || f.Source!="SPARROW" || f.Mode!="地面" ||
+            f.Threats!=0 || (f.Flags&~(Motion.Mount|Motion.Steering))!=0 || f.Landing!=null ||
+            f.Event.Contains("玩家按下") || zone==0 || edge.Mesh<=0 || Vector3.DistanceSquared(f.Position,from)>64)
+            return null;
+        var line=edge.To-from;
+        line.Y=0;
+        if(!(line.LengthSquared() is >.0225f and <=64.2f) || Math.Abs(edge.To.Y-from.Y)>3) return null;
+        return new(new(zone,edge.Instance,edge.Mesh),id,start+f.Ms,from,edge.To,Vector3.Normalize(line));
+    }
+
+    internal static Sample[] Past(IEnumerable<ReplayTape> tapes)
+    {
+        List<Sample> result=[];
+        foreach(var tape in tapes.OrderBy(t=>t.UtcMs))
+            foreach(var f in tape.Frames)
+                if(Read(tape.Zone,tape.Id,tape.UtcMs,f) is {} item)
+                    result.Add(item);
+        return result.OrderByDescending(s=>s.Time).Take(96).ToArray();
+    }
+
+    internal void Clear()=>samples.Clear();
+
+    private static bool Related(Sample a,Sample b) => a.Place==b.Place &&
+        Math.Abs(a.From.Y-b.From.Y)<.7f && Vector3.DistanceSquared(a.From,b.From)<1.45f*1.45f &&
+        Vector3.Dot(a.Direction,b.Direction)>.78f;
+
+    internal void Remember(Sample mark,long utc,long cleared)
+    {
+        if(mark.Time<=cleared || utc-mark.Time is <0 or >=Lifetime) return;
+        if(samples.Any(old=>old.Id==mark.Id && Related(old,mark))) return;
+        if(samples.Count>=96)
+        {
+            int first=0;
+            for(int i=1;i<samples.Count;i++)
+                if(samples[i].Time<samples[first].Time) first=i;
+            if(samples[first].Time>=mark.Time) return;
+            samples.RemoveAt(first);
+        }
+        samples.Add(mark);
+    }
+
+    internal Obstacles.Hint[] Review(Location place,Vector3 here,long utc,Func<Vector3,Vector3,bool> stillBlocked)
+    {
+        samples.RemoveAll(s=>utc-s.Time is <0 or >=Lifetime);
+        List<Obstacles.Hint> verified=[];
+        int checks=0;
+        // Maximum two near-field probes per refresh. Within a group retain
+        // only the newest direction and never turn repeat frames into votes.
+        for(int i=samples.Count-1;i>=0 && checks<2;i--)
+        {
+            var a=samples[i];
+            if(place!=a.Place || Math.Abs(here.Y-a.From.Y)>4 || Vector3.DistanceSquared(here,a.From)>28*28) continue;
+            bool repeat=false,older=false;
+            for(int j=0;j<samples.Count;j++)
+            {
+                if(j==i) continue;
+                var b=samples[j];
+                if(!Related(a,b)) continue;
+                if(a.Time<b.Time || a.Time==b.Time && i<j) {older=true;break;}
+                if(a.Id!=b.Id && a.Time-b.Time>=20_000) repeat=true;
+            }
+            if(older || !repeat) continue;
+            checks++;
+            if(!stillBlocked(a.From,a.To)) continue;
+            float decay=1f-(float)(utc-a.Time)/Lifetime;
+            verified.Add(new(a.From+a.Direction*.34f,a.Direction,14f*decay));
+        }
+        return verified.ToArray();
     }
 }

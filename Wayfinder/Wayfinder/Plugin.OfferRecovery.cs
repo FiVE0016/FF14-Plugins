@@ -34,7 +34,7 @@ public sealed partial class Plugin
         };
         var current = catalog.Rows.FirstOrDefault(q => q.Id == entry.Id);
         var eligible = catalog.Ready && OfferEvidence.Eligible(entry, current, zone) &&
-            QuestInteraction.JournalHasRoom() && !SkipWeapon(entry.Id);
+            QuestInteraction.JournalHasRoom() && !SkipAutomation(entry.Id);
         var marker = QuestCatalog.AvailableHere(entry, zone);
         var retired = issue is (OfferObstacle.MissingRow or OfferObstacle.SelectionLost) &&
             dialog.OfferListVisible && dialog.BackOfferList();

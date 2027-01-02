@@ -11,7 +11,9 @@ internal sealed unsafe partial class QuestReader
     {
         var itemHunt = sites is [{ RewardItemId: > 0, EventItemId: > 0 }];
         var drops = sites.Length is >= 1 and <= 8 && sites.All(s => s.Drop != null);
-        if (!drops && !itemHunt && (sites.Length is < 2 or > 8 || !sites.All(s => s.AllRequired))) return sites;
+        var search = sites.Length is >= 1 and <= 8 &&
+            sites.All(s => s.Search is { Length: > 0 } links && links.All(t => t.PlacementOnly));
+        if (!search && !drops && !itemHunt && (sites.Length is < 2 or > 8 || !sites.All(s => s.AllRequired))) return sites;
         try
         {
             var id = row.Id.ToString();
@@ -33,13 +35,14 @@ internal sealed unsafe partial class QuestReader
             if (announce == null) return sites;
             Dictionary<string, uint> actors = new(StringComparer.Ordinal);
             // A quest item can target an ENpc as well as a scene object.
-            var prefix = sites[0].BaseId is >= 2000000 and < 3000000 ? "EOBJECT" : "ACTOR";
+            var prefix = search || sites[0].BaseId is >= 2000000 and < 3000000 ? "EOBJECT" : "ACTOR";
             foreach (var entry in row.QuestParams)
             {
                 var key = entry.ScriptInstruction.ToString();
                 if (key.StartsWith(prefix, StringComparison.Ordinal) && !actors.TryAdd(key, entry.ScriptArg))
                     return sites;
             }
+            if (search) return announce.SearchProgress(sequence, sites, actors);
             if (itemHunt)
             {
                 var site = sites[0];
@@ -304,6 +307,40 @@ internal sealed unsafe partial class QuestReader
                 !Is(pc + 8, Op.Return, reg, 2, 0)) return false;
             mask = (byte)(0x80 >> ((int)bit - 1));
             return true;
+        }
+
+        // Several objects can feed a single counter. Bind each object's bit
+        // and counter to the exact branch, independently of its alias suffix.
+        internal Site[] SearchProgress(byte sequence, Site[] sites, Dictionary<string,uint> actors)
+        {
+            if (SequenceBlock(sequence) is not (var begin, var end)) return sites;
+            var links = sites.SelectMany(s => s.Search!).ToArray();
+            if (links.Length is < 1 or > 8 || links.Select(t => t.Actor).Distinct().Count() != links.Length)
+                return sites;
+            Dictionary<uint,SearchTarget> bound = [];
+            Dictionary<int,(byte Gate, byte Total)> counters = [];
+            byte seen = 0;
+            for (var pc = begin; pc < end; pc = Jump(pc + 2))
+            {
+                var next = Jump(pc + 2);
+                if (next > end || (next == end ? next != pc + 20 : next != pc + 21 || Jump(next - 1) != end) ||
+                    Branch(pc, 3) is not { } key || !actors.TryGetValue(key, out var actor) ||
+                    Number(pc + 3, 7) is not double total || total is < 1 or > 15 || total != (byte)total ||
+                    !Is(pc + 5, Op.Move, 10, 5, 0) || !Is(pc + 6, Op.Call, 8, 3, 2) ||
+                    !Is(pc + 7, Op.LessEqual, 0, 7, 8) || Jump(pc + 8) != pc + 11 ||
+                    !Is(pc + 9, Op.LoadBool, 9, 0, 0) || !Is(pc + 10, Op.Return, 9, 2, 0) ||
+                    !ClearBit(pc + 11, 9, out var mask) || (seen & mask) != 0) return sites;
+                var gate = Gate(pc + 4);
+                var target = links.FirstOrDefault(t => t.Actor == actor);
+                if (gate == 0 || target.Actor == 0 || counters.Any(p => p.Key != target.Slot && p.Value.Gate == gate) ||
+                    counters.TryGetValue(target.Slot, out var counter) && counter != (gate, (byte)total) ||
+                    !bound.TryAdd(actor, target with { SearchGate = gate, SearchTotal = (byte)total, SearchMask = mask }))
+                    return sites;
+                counters[target.Slot] = (gate, (byte)total);
+                seen |= mask;
+            }
+            if (bound.Count != links.Length) return sites;
+            return sites.Select(s => s with { Search = s.Search!.Select(t => bound[t.Actor]).ToArray() }).ToArray();
         }
 
         // Accept only a direct sequence branch followed by distinct actor branches.

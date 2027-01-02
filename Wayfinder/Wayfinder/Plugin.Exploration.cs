@@ -96,7 +96,8 @@ public sealed partial class Plugin
             liveSearch.ResetWait();
             if (run.Locked is { Discovered: true } locked && live.Any(o => Expedition.Same(locked, o)))
                 return live;
-            if (liveSearch.Focus is { } point && live.Any(g => g.Marker == point.Marker) &&
+            if (liveSearch.Focus is { } point && live.Any(g => g.Marker == point.Marker &&
+                (point.Actor == 0 || point.Actor == g.DataId)) &&
                 Vector3.DistanceSquared(player, point.Position) <= 25 * 25)
             {
                 Attempt(QuestSearch.Situation, point.Method, AttemptResult.Confirmed, point.Marker);
@@ -109,7 +110,11 @@ public sealed partial class Plugin
         var target = liveSearch.Next(circles, player, now, nav.SearchFloor, method => Experience(QuestSearch.Situation, method));
         if (target == null) return sites.Where(g => g.Territory != zone || !QuestSearch.Circle(g)).ToArray();
         if (liveSearch.Focus is { } focus && last != focus)
+        {
             Attempt(QuestSearch.Situation, focus.Method, AttemptResult.Proposed, focus.Marker);
+            if (focus.Actor != 0)
+                Note($"按当前任务条目和场景布置前往候选 {focus.Actor}，距此 {Vector3.Distance(player, focus.Position):F0} 米，到场后核对实物。");
+        }
         return [target];
     }
 
@@ -137,13 +142,15 @@ public sealed partial class Plugin
             run.Locked is not { } goal || selected == null || selected.Id != run.QuestId ||
             searchOwner == 0 || searchOwner != identity.ContentId || !run.Current(selected, reader.ReadProgress(selected)) ||
             run.State is not (Journey.AwaitProgress or Journey.Travelling) || procurement != null ||
-            ride.Mounted || ride.Flying || ride.Transition || ride.InWater || nav.ManualMovement ||
+            ride.Transition || ride.InWater || nav.ManualMovement || run.ReceiptPending ||
+            (ride.Mounted || ride.Flying) && (!failedRoute || !(goal.Probe || goal.Discovered)) ||
             dialog.InEvent || dialog.Active || dialog.RecoveryWindow || UnsettledTravel || crystals.ConfirmPending ||
             ferry.Occupied || flags[ConditionFlag.InCombat] || !failedRoute && (nav.Running || nav.Stopping)) return false;
 
         if (failedRoute && goal.Discovered)
         {
             search.Blocked(goal, now);
+            Note($"物件 {goal.DataId} 的接近路线受阻，暂时跳过该物件，复核其他候选。", issue: $"接近目标 {goal.DataId} 失败");
             Attempt(QuestSearch.Situation, "直接靠近现场对象", AttemptResult.Rejected, goal.DataId);
             Recheck(now, "当前对象的接近路线已用尽，改查其他位置。");
             return true;

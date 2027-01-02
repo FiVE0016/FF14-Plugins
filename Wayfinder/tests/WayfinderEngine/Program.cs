@@ -267,8 +267,18 @@ foreach (var kind in new[] { GoalKind.Talk, GoalKind.TurnIn, GoalKind.Interact }
 }
 {
     var travel = Start(RouteMode.Lead);
-    Check(travel.Tick(q, 1, false, 132, npc.Position + Vector3.UnitX * 3, [npc], 1500,
-        reachable: _ => throw new Exception("仅带路禁止试点")).Intent == Intent.Travel, "仅带路沿用原到达半径");
+    var nearby = npc.Position + Vector3.UnitX * 3;
+    Check(travel.Tick(q, 1, false, 132, nearby, [npc], 1500, reachable: _ => false)
+        is { Intent: Intent.Travel, Adjust: true } && travel.Active && travel.Requested && !travel.ReceiptPending,
+        "仅带路在交互范围外调整位置，不发送交互");
+    Check(travel.Tick(q, 1, false, 132, nearby, [npc], 2100, reachable: _ => true).Intent == Intent.Wait &&
+        !travel.Active && !travel.Requested && travel.Status.Contains("交互范围"),
+        "仅带路核实交互范围后停止，不自动点击");
+    var unavailable = Start(RouteMode.Lead);
+    Check(unavailable.Tick(q, 1, false, 132, nearby, [npc], 1500, rangeAvailable: false,
+        reachable: _ => throw new Exception("范围不可用时不应查询")).Intent == Intent.Wait &&
+        !unavailable.Active && !unavailable.Requested && unavailable.Status.Contains("未确认交互范围"),
+        "仅带路在范围不可用时只报告到达定位点");
     var retry = Submit();
     retry.NoResponse(15000, npc.Position);
     Check(Step(retry, 18000) is { Intent: Intent.Travel, Adjust: true } &&

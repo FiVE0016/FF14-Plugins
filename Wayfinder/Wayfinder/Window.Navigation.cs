@@ -256,10 +256,16 @@ public sealed partial class Plugin
                 }
                 else
                 {
-                    var view = page == View.Map ? mapView : allView;
-                    var hint = page is View.Map or View.All ? "任务、编号、发放人或地图" : "搜索全部任务";
-                    var term = page is View.Map or View.All ? view.Text : "";
-                    if (ImGui.InputTextWithHint(page == View.Map ? "##mapQuery" : "##allQuery", hint, ref term, 96))
+                    var view = page switch { View.Map => mapView, View.Blacklist => BlacklistView, _ => allView };
+                    var hint = page switch
+                    {
+                        View.Map or View.All => "任务、编号、发放人或地图",
+                        View.Blacklist => "任务名或编号",
+                        _ => "搜索全部任务"
+                    };
+                    var tag = page switch { View.Map => "##mapQuery", View.Blacklist => "##blacklistQuery", _ => "##allQuery" };
+                    var term = page is View.Map or View.All or View.Blacklist ? view.Text : "";
+                    if (ImGui.InputTextWithHint(tag, hint, ref term, 96))
                     {
                         view.Text = term;
                         view.Restart();

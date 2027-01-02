@@ -9,6 +9,7 @@ internal sealed class SceneWait
 {
     internal const int GraceMs = 80;
     internal const int GroundGraceMs = 220;
+    internal const int FlightGraceMs = 180;
     private long since = -1, lastResume = -1, loadDebt;
     private int pauses;
     private bool paused;

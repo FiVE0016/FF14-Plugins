@@ -7,9 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LocalToolkit</AssemblyName>
     <RootNamespace>LocalToolkit</RootNamespace>
-    <Version>1.0.10.246</Version>
-    <AssemblyVersion>1.0.10.246</AssemblyVersion>
-    <FileVersion>1.0.10.246</FileVersion>
+    <Version>1.0.10.247</Version>
+    <AssemblyVersion>1.0.10.247</AssemblyVersion>
+    <FileVersion>1.0.10.247</FileVersion>
     <DefineConstants>$(DefineConstants);JOURNAL</DefineConstants>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>

@@ -73,7 +73,8 @@ internal sealed unsafe partial class ProcurementVendor(IDataManager data, IObjec
             return Wait("等待商店交互空闲。");
         var service = TargetSystem.Instance();
         var fw = EventFramework.Instance();
-        if (service == null || TargetSystem.MemberFunctionPointers.InteractWithObject == null || fw == null)
+        if (service == null || TargetSystem.MemberFunctionPointers.InteractWithObject == null || fw == null ||
+            EventFramework.MemberFunctionPointers.CheckInteractRange == null)
             return Skip("商人交互接口暂不可用。");
         foreach (var o in objects)
         {
@@ -83,9 +84,7 @@ internal sealed unsafe partial class ProcurementVendor(IDataManager data, IObjec
                 !(Vector3.DistanceSquared(player.Position, o.Position) <= 36)) continue;
             var native = (GameObject*)o.Address;
             if (native->GetGameObjectId().Id != o.GameObjectId ||
-                (EventFramework.MemberFunctionPointers.CheckInteractRange != null
-                    ? !fw->CheckInteractRange((GameObject*)player.Address, native, 1, false)
-                    : Vector3.DistanceSquared(player.Position, o.Position) > 3.5f * 3.5f)) continue;
+                !native->GetIsTargetable() || !fw->CheckInteractRange((GameObject*)player.Address, native, 1, false)) continue;
             actor = o.GameObjectId;
             next = now + 350;
             service->InteractWithObject(native, false);

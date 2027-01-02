@@ -53,7 +53,7 @@ internal sealed partial class RouteSession
         // Compare the cost to the SAME downstream waypoint. A small bend
         // does not justify a jump. With no walking path, try toward the goal.
         Vector3 target=Goal;
-        float best=.95f,walk=0;
+        float best=1.8f,walk=0;
         Vector3 last=here;
         bool shortcut=false;
         for(int i=index;i<Path.Count && i<index+10 && walk<22;i++)

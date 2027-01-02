@@ -37,7 +37,7 @@ public sealed partial class Plugin
     {
         if (questTarget != null || sweep != null && catalog.Find(source)?.Territory != sweep.Area ||
             !options.ContinueChain || actor == 0 || source is <= 0x10000 or > 0x1ffff ||
-            identity.ContentId != actor || SkipWeapon(source) || !reader.Completed(source)) return false;
+            identity.ContentId != actor || SkipAutomation(source) || !reader.Completed(source)) return false;
         handIns.Ignore(actor, source);
         following = new(actor, source);
         followRetries = 0;
@@ -211,6 +211,9 @@ public sealed partial class Plugin
         afterGoalHandIn = questTarget is { Guide: false } target && deferred.Length == 0 &&
             mapRound.Length == 1 && mapRound[0] != target.Id && reader.Completed(mapRound[0]);
         sweep.EndRound(mapRound, deferred, Environment.TickCount64, journal);
+        // A queued quest may have been blacklisted after this round began.
+        foreach (var id in mapRound)
+            if (IsBlacklisted(id)) sweep.Exclude(id);
         mapRound = [];
         ClearOfferTrip();
         mapStatus = questTarget != null ? $"「{questTarget.Name}」 · 重新核对任务进度" :
@@ -481,7 +484,7 @@ public sealed partial class Plugin
     private unsafe bool ResumeFollowOffer(CatalogQuest entry, long now)
     {
         var blocker = dialog.AcceptanceBlocker();
-        if (entry.Territory != zone || reader.Completed(entry.Id) ||
+        if (IsBlacklisted(entry.Id) || entry.Territory != zone || reader.Completed(entry.Id) ||
             blocker is not (null or "JournalAccept")) return false;
         var native = QuestInteraction.OfferEvent();
         if (native != 0 && native != entry.Id) return false;
@@ -575,7 +578,8 @@ public sealed partial class Plugin
         var distance = Vector3.Distance(position, goal.Position);
         var live = local && goal.ObjectId != 0;
         var reachable = live && dialog.CanReach(goal);
-        if (local && !ride.Flying && (reachable || distance <= 3.5f && (ride.Mounted || !live || GuideToIssuer || entry.DutyEventId != 0)))
+        var unavailable = live && !QuestInteraction.NativeRangeAvailable;
+        if (local && !ride.Flying && (reachable || distance <= 3.5f && (ride.Mounted || !live || unavailable)))
         {
             if (!nav.CanReleaseAtGoal(position, now)) { Recover("路线已取消或被接管。"); return; }
             if (nav.Running || nav.GroundLeg) nav.StopForInteraction(now);
@@ -587,7 +591,13 @@ public sealed partial class Plugin
             }
             if (GuideToIssuer)
             {
-                FinishMap($"已抵达「{entry.Name}」的接取地点，未与发放人交互。", reached: true);
+                FinishMap(reachable ? $"已到「{entry.Name}」的发放人交互范围，未执行交互。" :
+                    $"已到「{entry.Name}」的接取定位点，未确认发放人可交互。", reached: true);
+                return;
+            }
+            if (unavailable)
+            {
+                DeferOffer("已到接取定位点，客户端交互范围检查暂不可用。");
                 return;
             }
             if (arrival == 0) arrival = now;
@@ -830,6 +840,19 @@ public sealed partial class Plugin
             EndAcceptance();
         }
         if (!step.Yielded && options.WatchOffers) ObserveAcceptance(now);
+        if (step.TalkStalled)
+        {
+            const string reason = "接取对白未推进，本轮暂放，不重复接取。";
+            deferredFollows.Add(entry.Id);
+            if (sweep is { } plan)
+            {
+                plan.Shelve(entry.Id);
+                plan.Skip(entry.Id, reason);
+                DeferOffer(reason);
+            }
+            else EndFollow(reason);
+            return;
+        }
         if (acceptance.Active && acceptance.Quest != entry.Id)
         {
             step.Wait("登记了其他任务", "任务日志");

@@ -4,6 +4,33 @@ namespace Wayfinder.OfflineTests;
 
 internal static partial class Program
 {
+    private static void IndoorLandingTests()
+    {
+        var scope = new RecoveryPolicy.Scope(8, 66271, false, 255);
+        var npc = new Objective(1006195, 601, "交付人", 139, new(-453.351f, 4.56238f, 71.5708f),
+            GoalKind.TurnIn, 100, "现场对象");
+        Vector3 here = new(-452.56793f, 6.82519f, 69.15332f);
+        var outside = npc.Position + Vector3.UnitX * 8;
+        var roof = npc.Position + Vector3.UnitY * 10.29f;
+        var plan = new NpcLanding(scope, npc);
+        var query = new TaskCompletionSource<Vector3[]>();
+        plan.BeginWalkIn(query.Task, 10);
+        Check(plan.WaitingForPads(11) && !plan.Select(here, (p, _) => p), "等待连通落点期间不使用室内悬停点");
+        query.SetResult([roof, npc.Position, outside]);
+        Check(!plan.WaitingForPads(25) && plan.Select(here, (p, _) => p) && plan.Floor == outside &&
+            plan.WalkIn && plan.Actor == npc && plan.Aligned(plan.Aim, (p, _) => p) &&
+            !plan.Aligned(plan.Aim, (_, _) => null), "跳过屋顶和人物脚下，只在降落净空复核通过时允许下降");
+        Check(plan.AtPad(outside) && !plan.AtPad(plan.Aim) && !plan.Reached(outside, true),
+            "抵达室外落点仅可转步行，不能当成已抵达交付人");
+        plan.Reject(null);
+        Check(plan.Select(here, (p, _) => p) && plan.Floor != outside, "室外落点不可达时更换位置");
+        var missing = new NpcLanding(scope, npc);
+        missing.BeginWalkIn(null, 0);
+        Check(!missing.Select(here, (p, _) => p with { Y = roof.Y }) && missing.Floor == null &&
+            missing.Select(here, (p, _) => p) && missing.Floor is { } foot && Vector3.Distance(foot, npc.Position) > 3.5f,
+            "无网格时仅用现场支撑点，不能选到屋顶");
+    }
+
     private static void NpcLandingTests()
     {
         var scope = new RecoveryPolicy.Scope(8, 66275, false, 1);
@@ -16,6 +43,10 @@ internal static partial class Program
             NpcLanding.Applies(npc with { Kind = GoalKind.TurnIn }) && !NpcLanding.Applies(npc with { Probe = true }) &&
             !NpcLanding.Applies(npc with { DataId = 0, ObjectId = 0, Kind = GoalKind.Visit, Marked = true }) &&
             !NpcLanding.Applies(npc with { Kind = GoalKind.Fight }), "适用于不同现场 NPC，不接管地标和战斗目标");
+        Check(NpcLanding.CanPreview(55 * 55, true, true) && NpcLanding.CanPreview(64 * 64, true, true) &&
+            !NpcLanding.CanPreview(65 * 65, true, true) && !NpcLanding.CanPreview(36 * 36, true, true) &&
+            !NpcLanding.CanPreview(48 * 48, true, false) && !NpcLanding.CanPreview(48 * 48, false, true),
+            "只在快雀飞行接近时提前查看落点，保留近处与其他导航的核验");
         var plan = new NpcLanding(scope, npc);
         Check(plan.Matches(scope, npc) && !plan.Matches(scope with { Step = 2 }, npc) &&
             !plan.Matches(scope with { Quest = 66278 }, npc) && !plan.Matches(scope with { Actor = 9 }, npc) &&

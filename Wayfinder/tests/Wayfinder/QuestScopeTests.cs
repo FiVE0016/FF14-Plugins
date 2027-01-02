@@ -39,5 +39,15 @@ internal static partial class Program
         run.Shelve(outside.Id);
         run.EndRound([outside.Id], [outside.Id]);
         Check(!run.CanRetry && run.Shelved(outside.Id), "需要副本的前置本轮暂放");
+        run.Skip(outside.Id, "等待重试");
+        run.Exclude(outside.Id);
+        QuestEntry[] log = [new(outside.Id, outside.Name, 1)];
+        Check(run.Deferred == 0 && run.Completed == 0 && !run.CanRetry && run.Attempts(outside.Id) == 0 &&
+            run.Skipped(outside.Id) == null && !run.Shelved(outside.Id) &&
+            !run.Revisit([], log, _ => false, 999999) && run.Accepted([], log).Length == 0 &&
+            run.Eligible(outside), "加入黑名单清除旧接取登记与重试，任务不会被算作已完成");
+        run.EndRound([first.Id], []);
+        run.Exclude(first.Id);
+        Check(run.Completed == 1 && run.Handled.Contains(first.Id), "真正确认过的完成回执仍计入清图结果");
     }
 }

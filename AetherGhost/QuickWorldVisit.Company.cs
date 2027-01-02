@@ -100,7 +100,18 @@ internal sealed partial class QuickWorldVisit
             ground?.Release();
             ground = null;
             if (navigation.Poll(true).Yield) { End("其他导航正在工作，未操作军团入口。"); return; }
-            if (!barracks) { Finish($"已到{company.Name}人事负责人附近，可在柜台交军票。"); return; }
+            if (!barracks)
+            {
+                if (menu.AtCompany(company, false))
+                { Finish($"已到{company.Name}人事负责人交互范围，可在柜台交军票。"); return; }
+                if (companyRest == 0) companyRest = now;
+                if (now - companyRest < 900) return; // allow the NPC to stream in
+                if (!atHub && !gui.GameUiHidden && !flags[ConditionFlag.Occupied] && !actor.IsCasting &&
+                    prefs.ManualActions?.Holding != true && Vector3.DistanceSquared(actor.Position, dest) > 1.5f * 1.5f &&
+                    TryWaypoint(now, company.Zone, dest, 1.5f, label, company.Hub)) return;
+                Finish($"已到{company.Name}柜台附近，未确认人事负责人可交互。");
+                return;
+            }
             if (player.GrandCompany.RowId != company.Company)
             { Finish($"已到{label}。当前角色不属于该军团，停在门口。"); return; }
             if (companyRest == 0) companyRest = now;

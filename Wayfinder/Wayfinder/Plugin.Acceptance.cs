@@ -109,6 +109,7 @@ public sealed partial class Plugin
         offerSeen = now;
         var id = QuestInteraction.OfferEvent();
         if (id != 0) offerEvent = id;
+        if (IsBlacklisted(id)) dialog.Free.Stop();
         acceptance.Offer(title, now);
     }
 
@@ -141,7 +142,12 @@ public sealed partial class Plugin
         if (native == 0 && title.Length == 0 && speaker.Length == 0) return;
         var live = reader.Introduction(native, title, area, position, speaker);
         if (live is not {} intro) { nextAcceptance = now + 200; return; }
-        if (SkipWeapon(intro.Quest.Id)) { ForgetOffer(); return; }
+        if (SkipAutomation(intro.Quest.Id))
+        {
+            if (IsBlacklisted(intro.Quest.Id)) dialog.Free.Stop();
+            ForgetOffer();
+            return;
+        }
         if (offerSession is { } session && session.Quest.Id != intro.Quest.Id)
         {
             session.Yield();
@@ -194,7 +200,7 @@ public sealed partial class Plugin
     {
         if (registeredStart.Quest == 0) return false;
         if (!options.StartOnAccept || BatchActive || MapActive || registeredStart.Owner != identity.ContentId ||
-            SkipWeapon(registeredStart.Quest))
+            SkipAutomation(registeredStart.Quest))
         {
             registeredStart = default;
             acceptance.CancelStart();
@@ -291,11 +297,13 @@ public sealed partial class Plugin
             EndAcceptance();
             return;
         }
-        if (fresh && SkipWeapon(acceptance.Quest))
+        if (fresh && SkipAutomation(acceptance.Quest))
         {
             registeredStart=default;
             acceptance.CancelStart();
-            EndAcceptance("已暂时排除发光武器任务。");
+            var blacklisted = IsBlacklisted(acceptance.Quest);
+            EndAcceptance(blacklisted ? BlacklistHint : "已暂时排除发光武器任务。");
+            if (blacklisted) dialog.Free.Stop();
             return;
         }
         if (fresh && stoppedOffer == (identity.ContentId, acceptance.Quest))
@@ -411,6 +419,21 @@ public sealed partial class Plugin
         }
         if (movie == CutsceneResult.None) dialog.ResumeDialogue(now);
         var outcome = Talk(now, movie == CutsceneResult.Dialog);
-        if (outcome is DialogState.Finished or DialogState.NeedsUser) EndAcceptance(dialog.Status);
+        if (outcome == DialogState.NeedsUser && dialog.OutcomeTalkStalled)
+        {
+            var id = acceptance.Quest;
+            registeredStart = default;
+            acceptance.CancelStart();
+            stoppedOffer = (identity.ContentId, id);
+            if (offerSession is { } stalledOffer && stalledOffer.Quest.Id == id)
+            {
+                stalledOffer.Yield();
+                stalledOffer.TalkStalled = true;
+            }
+            EndAcceptance(dialog.Status);
+            dialog.Free.Stop();
+            Note("接取对白复核后仍未推进，已让出操作，保留任务。", id);
+        }
+        else if (outcome is DialogState.Finished or DialogState.NeedsUser) EndAcceptance(dialog.Status);
     }
 }

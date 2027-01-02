@@ -77,6 +77,16 @@ internal sealed class WaterSurface(Terrain collision, float? swimY=null,AtlasMes
 
 internal sealed partial class Terrain(IProbe scene) : ITerrain
 {
+    // Read only on the frame thread. A temporary scene without a mesh can
+    // still search with real collision probes.
+    internal AtlasMesh? LiveMesh { get; set; }
+    internal bool Riding { get; set; }
+    internal float GroundPitch => LiveMesh?.Pitch switch
+    {
+        <= .65f => .5f,
+        <= .85f => .8f,
+        _ => 1.25f
+    };
 #if JOURNAL
     internal string LastFooting {get;private set;}="未检测";
 #endif
@@ -301,6 +311,27 @@ internal sealed partial class Terrain(IProbe scene) : ITerrain
 
     // A segment may be walkable while still requiring continuous sampling
     // (stairs, slopes, or a bump in the middle of a level-looking line).
+    // Resolve multiple small stair risers within one ordinary probe. The
+    // maximum unsupported drop is unchanged, including the final interval.
+    private bool ContinuousDescent(Vector3 from, Vector3 to)
+    {
+        var previous=from;
+        for(int i=1;i<=4;i++)
+        {
+            var foot=to;
+            if(i<4)
+            {
+                var mid=Vector3.Lerp(from,to,i*.25f);
+                if(!scene.Support(mid+Up*.70f,1.40f,out var hit,out var wet) || wet || hit is not {} step)
+                    return false;
+                foot=step;
+            }
+            if(Math.Abs(previous.Y-foot.Y)>.33f) return false;
+            previous=foot;
+        }
+        return true;
+    }
+
     internal bool GroundLine(Vector3 from, Vector3 to, out bool level)
     {
         bool clear = Sample(from,to,TravelMode.Ground,out var end,out level) &&
@@ -318,7 +349,7 @@ internal sealed partial class Terrain(IProbe scene) : ITerrain
     internal bool BlockedEdge(Vector3 from,Vector3 to,out Vector3 last)
     {
         var verify = new Confirmation(scene);
-        return !new Terrain(verify).TryStep(from,to,TravelMode.Ground,out last) && verify.Known;
+        return !new Terrain(verify) { Riding=Riding }.TryStep(from,to,TravelMode.Ground,out last) && verify.Known;
     }
 
     private sealed class Confirmation(IProbe source) : IProbe
@@ -363,9 +394,7 @@ internal sealed partial class Terrain(IProbe scene) : ITerrain
                 next.Y = support.Y;
                 // Subdivide abrupt descents. Stairs and continuous ramps
                 // can pass, but a single ledge must not pass as a slope.
-                if (point.Y-next.Y > .33f &&
-                    (!scene.Support(Vector3.Lerp(point,next,.5f)+Up*.65f,1.30f,out var mid,out wet) ||
-                     wet || mid is not {} m || MathF.Max(point.Y-m.Y,m.Y-next.Y) > .33f))
+                if (point.Y-next.Y > .33f && !ContinuousDescent(point,next))
                 {
 #if JOURNAL
                     LastFooting="下坡支撑不连续";
@@ -378,10 +407,12 @@ internal sealed partial class Terrain(IProbe scene) : ITerrain
             var distance = delta.Length();
             var forward = delta / distance;
             var waist = point + Up * 0.72f;
+            float width = ground && Riding ? .34f : .26f;
             if (!Free(waist, forward, distance + 0.08f) ||
-                !Free(waist + lateral * 0.26f, forward, distance) ||
-                !Free(waist - lateral * 0.26f, forward, distance) ||
+                !Free(waist + lateral * width, forward, distance) ||
+                !Free(waist - lateral * width, forward, distance) ||
                 !Free(point + Up * 1.55f, forward, distance) ||
+                ground && Riding && !Free(point + Up * 1.85f, forward, distance) ||
                 !ground && !Free(point + Up * 0.12f, forward, distance))
             {
 #if JOURNAL

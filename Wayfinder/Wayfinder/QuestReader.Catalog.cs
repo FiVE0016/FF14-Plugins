@@ -76,11 +76,34 @@ internal sealed unsafe partial class QuestCatalog
     internal bool Ready { get; private set; }
     internal int Version { get; private set; }
     internal CatalogQuest[] Rows { get; private set; } = [];
-    private CatalogQuest[]? automaticRows;
+    private IReadOnlySet<uint> blacklist = new HashSet<uint>();
+    private CatalogQuest[]? automaticRows, nonWeaponRows;
+    private bool automaticSkipWeapons;
+
+    // A settings change invalidates decisions, not the character snapshot.
+    // In particular, Version must not act as a new hand-in receipt here.
+    internal void SetBlacklist(IReadOnlySet<uint> ids)
+    {
+        blacklist = ids;
+        automaticRows = null;
+        nextSteps.Clear();
+        lastPlan = null;
+    }
+
     internal static CatalogQuest[] WithoutWeapons(CatalogQuest[] rows) =>
         rows.Where(q=>!q.WeaponTask).ToArray();
-    internal CatalogQuest[] ForAutomation(bool skipWeapons) =>
-        skipWeapons ? automaticRows ??= WithoutWeapons(Rows) : Rows;
+    private CatalogQuest[] Candidates(bool skipWeapons) =>
+        skipWeapons ? nonWeaponRows ??= WithoutWeapons(Rows) : Rows;
+    internal CatalogQuest[] ForAutomation(bool skipWeapons)
+    {
+        if (blacklist.Count == 0) return Candidates(skipWeapons);
+        if (automaticRows == null || automaticSkipWeapons != skipWeapons)
+        {
+            automaticRows = Candidates(skipWeapons).Where(q => !blacklist.Contains(q.Id)).ToArray();
+            automaticSkipWeapons = skipWeapons;
+        }
+        return automaticRows;
+    }
     internal void Refresh() { needsRefresh = true; pollAt = 0; }
 
     internal void SetOwner(ulong id)
@@ -89,7 +112,7 @@ internal sealed unsafe partial class QuestCatalog
         owner = id;
         Ready = scanning = false;
         Rows = [];
-        automaticRows = null;
+        automaticRows = nonWeaponRows = null;
         publishedDone.Clear();
         publishedActive.Clear();
         active.Clear();
@@ -198,7 +221,7 @@ internal sealed unsafe partial class QuestCatalog
         publishedDone = [.. done];
         publishedActive = new(active);
         Rows = staging.ToArray();
-        automaticRows = null;
+        automaticRows = nonWeaponRows = null;
         Version++;
         ResetPlanCache();
         Ready = true;

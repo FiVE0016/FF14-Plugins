@@ -386,6 +386,14 @@ internal sealed partial class QuickWorldVisit : IDisposable
                 flags[ConditionFlag.OccupiedInQuestEvent] || gui.GameUiHidden, prefs.Current.FlagFare,
                 flags[ConditionFlag.Swimming]);
             Stage(sparrow.Status);
+            // Walking into a crystal pedestal or a counter can fail even when
+            // interaction is already possible. Release only our own moving ticket.
+            if (sparrow.Moving && (result == SparrowTravel.Result.Pending ||
+                result == SparrowTravel.Result.Stopped && sparrow.LocalWalkFailed) && InInteractionRange(sparrow))
+            {
+                sparrow.Release();
+                result = SparrowTravel.Result.Arrived;
+            }
             if (result == SparrowTravel.Result.Unavailable)
             {
 #if JOURNAL
@@ -743,6 +751,28 @@ internal sealed partial class QuickWorldVisit : IDisposable
         provider = null;
     }
 
+    private bool InInteractionRange(SparrowTravel.Journey leg)
+    {
+        var (area, point) = leg.Target;
+        if (client.TerritoryType != area || objects.LocalPlayer is not { IsDead: false, IsCasting: false } actor ||
+            flags[ConditionFlag.Jumping] || flags[ConditionFlag.Swimming] || gui.GameUiHidden ||
+            crystals.ConfirmPending || !(Vector3.DistanceSquared(actor.Position, point) <= 12 * 12)) return false;
+        if (journey == Trip.None && target.Id != 0) return menu.InRange(hub.Id);
+        if (journey == Trip.Inn) return menu.AtInn(InnDesk.For(destinationRoom.Id));
+        if (journey == Trip.Company)
+            return Vector3.DistanceSquared(actor.Position, point) <= 12.25f && menu.AtCompany(company, barracks);
+        if (journey != Trip.House || residence is not { } house) return false;
+        return house.Step switch
+        {
+            HouseStep.AtHub => menu.AtWardHub(house.Address),
+            HouseStep.AtShard => Vector3.DistanceSquared(actor.Position, house.Shard) <= 64 &&
+                menu.AtWardShard(house.Address, house.FromDivision, house.Shard),
+            HouseStep.AtDoor => Vector3.DistanceSquared(actor.Position, house.Door) <= 9 &&
+                MathF.Abs(actor.Position.Y - house.Door.Y) <= 1.5f && menu.AtDoor(house.Address) == true,
+            _ => false
+        };
+    }
+
     private void Finish(string reason)
     {
         recovery.Clear();
@@ -756,7 +786,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             JourneyJournal.End(disposed ? "卸载结束旅行" : journalStopping ? "已停止旅行" :
                 !complete ? "旅行未发起" : journey switch
                 {
-                    Trip.House => "已核实抵达门外",
+                    Trip.House => "住宅行程结束",
                     Trip.Inn => "已核实进入旅馆",
                     Trip.Company => "已抵达军团目的地",
                     Trip.Crystal => "已核实传送落点",

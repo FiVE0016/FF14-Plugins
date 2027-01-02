@@ -2,6 +2,56 @@ using System.Numerics;
 
 namespace Sparrow;
 
+internal sealed partial class Terrain
+{
+    // An indoor actor's atlas cell can contain only the roof. Use a neighbouring
+    // anchor only if a dismounted walker can cross the short final gap both ways.
+    // Separate probes leave the current route's footing and riding state alone.
+    internal bool WalkInAnchor(AtlasMesh mesh, Vector3 goal, out Vector3 anchor, out Vector3 arrival, float radius = 1.25f)
+    {
+        anchor = arrival = default;
+        var check = new Terrain(scene);
+        foreach (var point in mesh.WalkInCells(goal))
+        {
+            // The actor can stand at a desk. Verify a real stopping position
+            // inside the requested sphere instead of walking through the desk.
+            var delta = point - goal;
+            float length = delta.Length();
+            if (length < .01f) continue;
+            var stop = goal + delta * Math.Min(1, Math.Min(1f, radius * .8f) / length);
+            if (check.Nearest(stop, 0, .55f) is not { } floor ||
+                Vector3.DistanceSquared(floor, goal) > radius * radius || Math.Abs(floor.Y - point.Y) > .7f ||
+                !check.Clear(floor, point, TravelMode.Ground) || !check.Clear(point, floor, TravelMode.Ground))
+                continue;
+            // Even a short final gap must not cross a wall or window sill.
+            if (!check.ClearSight(floor, goal, .72f) || !check.ClearSight(floor, goal, 1.45f)) continue;
+            anchor = point;
+            arrival = floor;
+            return true;
+        }
+        return false;
+    }
+
+    internal bool NeedsDoorway(Vector3 from, Vector3 goal)
+    {
+        if (Vector3.DistanceSquared(from, goal) <= 64) return BlockedEdge(from, goal, out _);
+        // A single chest-height ray may pass through a window opening.
+        return !ClearSight(from, goal, .55f) || !ClearSight(from, goal, 1.55f);
+    }
+
+    private bool ClearSight(Vector3 from, Vector3 to, float height)
+    {
+        var offset = to - from;
+        float length = offset.Length();
+        if (length < .01f) return true;
+        var direction = offset / length;
+        var chest = Vector3.UnitY * height;
+        return scene.Cast(from + chest, direction, length, out var forward) &&
+            scene.Cast(to + chest, -direction, length, out var reverse) &&
+            !forward.HasValue && !reverse.HasValue;
+    }
+}
+
 internal sealed partial class RouteSession
 {
     private CancellationTokenSource? planning;
@@ -9,6 +59,9 @@ internal sealed partial class RouteSession
     private Planner? joining;
     private Vector3[] remainder=[];
     private long areaStarted;
+    private long checkedWalkIn = -1;
+    private Vector3? walkInAnchor;
+    private Vector3 walkInStop;
     private Vector3 areaStart;
     private int queries,totalQueries,repairIndex;
     private bool guided,localOnly,repairing;
@@ -30,9 +83,23 @@ internal sealed partial class RouteSession
     {
         crossingMap=mesh;
         if(fixedPath || State!=Phase.Active || Mode!=TravelMode.Ground || terrain is WaterSurface || entry!=null || JumpActive ||
-            guided || joining!=null || pendingArea!=null || localOnly || queries>=3 || Vector3.Distance(here,Goal)<8) return;
+            guided || joining!=null || pendingArea!=null || localOnly || queries>=3) return;
         var goal=Goal;
         float radius=tolerance;
+        float distance=Vector3.Distance(here,goal);
+        walkInAnchor=null;
+        if (!preview && !PreciseFlag && !Mounted && planner!=null && checkedWalkIn!=plannedAt &&
+            distance>tolerance && distance<=32 && tolerance<=2.75f && terrain is Terrain live)
+        {
+            checkedWalkIn=plannedAt;
+            if (!mesh.HasLandingCell(goal) && live.NeedsDoorway(here,goal) &&
+                live.WalkInAnchor(mesh,goal,out var anchor,out walkInStop,tolerance))
+            {
+                walkInAnchor=goal=anchor;
+                radius=.1f;
+            }
+        }
+        if (distance<8 && !walkInAnchor.HasValue) return;
         var cost=Cost(risk,now);
         Func<Vector3,Vector3,float>? penalty=cost==ThreatMap.Empty?null:cost.Cost;
         areaStart=here;
@@ -63,14 +130,17 @@ internal sealed partial class RouteSession
         int resume=-1;
         float along=0;
         var prev=here;
-        for(int i=index;i<Path.Count && along<18;i++)
+        // On a repeated blockage, switch to a more distant rejoin point.
+        float reach=failures>=2 || repeats>0 ? 14 : 9;
+        for(int i=index;i<Path.Count && along<reach+9;i++)
         {
             var p=Path[i];
             along+=Vector3.Distance(prev,p);
+            if(along>19.8f) break;
             prev=p;
             if(i==index || Vector3.DistanceSquared(here,p)<3*3 || Math.Abs(p.Y-here.Y)>5) continue;
             resume=i;
-            if(along>=9) break;
+            if(along>=reach) break;
         }
         if(resume<0) return false;
         var tail=Path.Skip(resume).ToArray();
@@ -83,7 +153,7 @@ internal sealed partial class RouteSession
         areaStart=here;
         areaStarted=now;
         repairing=true;
-        joining=new(here,tail[0],TravelMode.Ground,.38f,terrain,Cost(risk,now));
+        joining=new(here,tail[0],TravelMode.Ground,.38f,terrain,Cost(risk,now),widen:reach>9);
         Status="现场绕过障碍，保留后续路线";
         return true;
     }
@@ -164,7 +234,7 @@ internal sealed partial class RouteSession
         if(work.IsFaulted) _=work.Exception;
         DropArea();
         if(Vector3.DistanceSquared(here,areaStart)>2.25f) return false;
-        if(solved.Length<2)
+        if(solved.Length<2 || walkInAnchor is { } requested && solved[^1]!=requested)
         {
             localOnly=true;
             notice=route.Reason+"，继续现场选路";
@@ -184,13 +254,24 @@ internal sealed partial class RouteSession
 
     private bool Adopt(Vector3[] solved,Vector3 here,IRisk risk,long now)
     {
+        bool doorway=walkInAnchor is { } entryPoint && solved[^1]==entryPoint;
+        // Finish at the verified interaction stand, not on the actor's furniture.
+        // As with other edges, Tick rechecks collision and obstacles before moving.
+        if (doorway && Vector3.Distance(solved[^1],Goal)>tolerance &&
+            Vector3.Distance(walkInStop,Goal)<=tolerance &&
+            terrain.Clear(solved[^1],walkInStop,TravelMode.Ground))
+            solved=[..solved,walkInStop];
         bool complete=Vector3.Distance(solved[^1],Goal)<=tolerance;
         float direct=Vector3.Distance(here,Goal);
         if(direct<25)
         {
             float length=0;
             for(int i=1;i<solved.Length;i++) length+=Vector3.Distance(solved[i-1],solved[i]);
-            if(length>direct*3)
+            // A nearby objective behind a wall may have its only door on the
+            // other side of the building. Keep the original goal and arrival
+            // radius. Every edge is still checked live by RouteSession.Tick.
+            bool walkIn=doorway && length<=64;
+            if(length>direct*3 && !walkIn)
             {
                 // Check short yard entrances in the live scene before
                 // committing to a long loop around the same block.
@@ -216,7 +297,9 @@ internal sealed partial class RouteSession
         lastProgress=plannedAt=now;
         closest=float.PositiveInfinity;
         sampledAt=priorAt=-1;
-        notice=complete?$"已规划本区全程，共 {Path.Count} 点":$"已规划至目标附近，共 {Path.Count} 点，末段现场核实";
+        notice=doorway ? $"绕过遮挡前往同层入口，共 {Path.Count} 点，末段现场核实" :
+            complete?$"已规划本区全程，共 {Path.Count} 点":
+            $"已规划至目标附近，共 {Path.Count} 点，末段现场核实";
         if(preview)
         {
             Exposed=Exposure(here,risk,float.PositiveInfinity)>.001f;

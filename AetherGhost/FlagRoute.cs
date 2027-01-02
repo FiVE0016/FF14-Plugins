@@ -7,7 +7,14 @@ internal static class FlagRoute
 {
     internal const int Fastest = 0, Cheapest = 1, FreeOnly = 2;
     internal const int Inherit = 0, Roulette = -1;
-    internal const float Radius = 4.75f; // Leave a margin inside the 5m arrival check.
+    internal const float Radius = 1f;
+    internal const float SpatialRadius = 1.5f;
+    internal const float SafeStopRadius = 5f;
+
+    // 2D pins have no elevation. The route owner must also confirm the actual
+    // map layer and (for a flagged safe stop) the ground receipt of its own ticket.
+    internal static bool Within(Vector2 pin, Vector3 position, float radius) =>
+        float.IsFinite(position.Y) && Vector2.DistanceSquared(pin, new(position.X, position.Z)) <= radius * radius;
 
     // Estimates for local legs only. Compare the two approaches and the transfer overhead,
     // then let the game re-quote any paid request before submitting it.

@@ -21,6 +21,7 @@ internal static partial class Program
         EmoteAliases();
         FreeDialogueChecks();
         LongAcceptanceScene();
+        RepeatedTalk();
         var scenery = itemGoal with { EventItemId = 0 };
         foreach (var goal in new[] { scenery, scenery with { Kind = GoalKind.Talk } })
         {
@@ -768,6 +769,57 @@ internal static partial class Program
         run.Cancel("手动停止");
         Check(!run.HandInAlreadySent && !run.Requested && !run.Active && Tick(90000).Intent == Intent.Wait,
             "停止后不恢复旧的领奖操作");
+    }
+
+    private static void RepeatedTalk()
+    {
+        var quest = new QuestEntry(66827, "样例任务", 2);
+        var npc = new Objective(1005396, 89, "任务人物", 138, default, GoalKind.Talk, 90, "");
+        var page = new TalkReceipt(quest, npc, 73);
+        // 12:41:09.833 submit, 09.952 first missing sample, 12.999 visible again.
+        page.Missing(9952, 9952);
+        page.Missing(9952, 10130);
+        Check(!page.Reopened && !page.NeedsReview(quest, npc, 73, 10150), "对白短闪不解除防重");
+        page.Missing(10500, 10500);
+        page.Missing(10500, 12870);
+        Check(page.Reopened && page.NeedsReview(quest, npc, 73, 12999), "收起三秒后的相同对白可复核");
+        Check(!page.NeedsReview(quest with { Id = 70521 }, npc, 73, 13500) &&
+            !page.NeedsReview(quest with { Sequence = 3 }, npc, 73, 14000) &&
+            !page.NeedsReview(quest, npc with { Territory = 140 }, 73, 14500) &&
+            !page.NeedsReview(quest, npc with { DataId = 111 }, 73, 15000) &&
+            !page.NeedsReview(quest, npc with { ObjectId = 90 }, 73, 15500) &&
+            !page.NeedsReview(quest, npc, 74, 16000), "任务、阶段、区域、人物和页指纹必须保持一致");
+        var intro = quest with { Sequence = 0 };
+        var offer = new TalkReceipt(intro, npc, 42);
+        for (var now = 1000; now < 7500; now += 500)
+            Check(!offer.NeedsReview(intro, npc, 42, now), "常驻对白不在冷却期内重发");
+        Check(offer.NeedsReview(intro, npc, 42, 7500) && !offer.NeedsReview(quest, npc, 42, 8000),
+            "接取对白到达冷却时间后可复核，任务登记后旧页失效");
+        Check(offer.NeedsReview(intro, npc, 42, 60000) && !offer.Stalled, "输入和长时间让行不占用复核时限");
+        for (var now = 60500; now < 68000; now += 500) offer.NeedsReview(intro, npc, 42, now);
+        Check(!offer.NeedsReview(intro, npc, 42, 68000) && offer.Stalled, "观察 15 秒无进度后不再授权补翻");
+        Check(TalkReceipt.Allowed(npc, false, false, false) &&
+            !TalkReceipt.Allowed(npc with { EventItemId = 2000001 }, false, false, false) &&
+            !TalkReceipt.Allowed(npc with { GateTo = 44 }, false, false, false) &&
+            !TalkReceipt.Allowed(npc, true, false, false) && !TalkReceipt.Allowed(npc, false, true, false) &&
+            !TalkReceipt.Allowed(npc, false, false, true), "不补交物品、不重选回答、不重复确认或在过场补翻");
+        var interaction = new QuestInteraction(null!, null!, null!);
+        const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(QuestInteraction).GetField("submitted", fields)!.SetValue(interaction, 1000L);
+        var wait = typeof(QuestInteraction).GetMethod("WaitForTalk", fields)!
+            .CreateDelegate<Func<long, DialogState>>(interaction);
+        page.MarkRetried();
+        page.Missing(200, 750);
+        typeof(QuestInteraction).GetField("talkReceipt", fields)!.SetValue(interaction, page);
+        for (var now = 1000; now < 16000; now += 500)
+            Check(!page.NeedsReview(quest, npc, 73, now) && !page.Reopened && wait(now) == DialogState.Waiting &&
+                interaction.LastProgress == 1000 && !interaction.OutcomeTalkStalled,
+                "相同页最多补翻一次，未变化的对白不能逐帧刷新行程计时");
+        Check(!page.NeedsReview(quest, npc, 73, 16000) && wait(16000) == DialogState.NeedsUser &&
+            interaction.OutcomeTalkStalled && interaction.OutcomeObserved && !interaction.OutcomeSubmitted,
+            "补翻后仍无变化，向行程报告对白停滞，不产生交付回执");
+        interaction.BindMovie(quest, npc, 17100);
+        Check(!interaction.OutcomeTalkStalled && interaction.LastProgress == 17100, "新交互清除旧对白停滞结果");
     }
 
     private static void HiddenResume()

@@ -35,6 +35,7 @@ public sealed partial class Plugin
     }
 
     private Calculation? calculating, offered;
+    private Task<Vector3[]>? landingQuery;
     private long expiresOffer, shortDeadline;
     private bool boundGround, shortPvp, directSlide;
     private Vector3 slideStart;
@@ -55,9 +56,42 @@ public sealed partial class Plugin
             framework.IsInFrameworkUpdateThread && !disposed && settings.AllowIpc && SceneStable &&
             client.TerritoryType != 0 && scene.Ready && Valid(at) ? terrain.Nearest(at, width, height) : null);
         unregister.Push(nearest.UnregisterFunc);
+        var landing = pi.GetIpcProvider<uint, Vector3, Task<Vector3[]>>("Sparrow.LandingOptions");
+        landing.RegisterFunc(QueryLandings);
+        unregister.Push(landing.UnregisterFunc);
         var direct = pi.GetIpcProvider<Vector3, float, ulong>("Sparrow.Direct");
         direct.RegisterFunc(StartSlide);
         unregister.Push(direct.UnregisterFunc);
+    }
+
+    // Read-only: the caller still owns its flight and must recheck each descent in the live scene.
+    private Task<Vector3[]> QueryLandings(uint area, Vector3 goal)
+    {
+        static Task<Vector3[]> Empty() => Task.FromResult(Array.Empty<Vector3>());
+        if (!framework.IsInFrameworkUpdateThread || !Ready || !Stable || !scene.Ready ||
+            area == 0 || area != client.TerritoryType || area != atlasZone || atlas is not { } mesh ||
+            landingQuery is { IsCompleted: false } || !Valid(goal) || identity.ContentId == 0 ||
+            identity.CurrentWorld.RowId == 0 || Natural != TravelMode.Flight || !flags[ConditionFlag.Mounted] ||
+            flags[ConditionFlag.Mounting] || flags[ConditionFlag.Mounting71] ||
+            flags[ConditionFlag.MountOrOrnamentTransition] || flags[ConditionFlag.Casting] ||
+            flags[ConditionFlag.Casting87] || drive.Manual ||
+            objects.LocalPlayer is not { IsDead: false, GameObjectId: not (0 or 0xE0000000 or ulong.MaxValue) } me)
+            return Empty();
+
+        var from = me.Position;
+        if (!Valid(from) || Vector3.DistanceSquared(from, goal) > 64 * 64) return Empty();
+        var anchor = goal;
+        if (!mesh.HasLandingCell(goal) && !terrain.WalkInAnchor(mesh, goal, out anchor, out _)) return Empty();
+        landingQuery = Task.Run(() =>
+        {
+            try
+            {
+                return mesh.LandingOptions(from, anchor, 1.5f, true, walkInTarget: goal)
+                    .Select(p => p.Point).ToArray();
+            }
+            catch (Exception) { return Array.Empty<Vector3>(); }
+        });
+        return landingQuery;
     }
 
     private bool GroundReady(bool pvp) => GroundContext(pvp) && scene.Ready && PathfinderHold() == null;

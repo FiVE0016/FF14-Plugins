@@ -73,7 +73,7 @@ public sealed partial class Plugin
         else run.Hold(chosen, run.Mode, message);
         ResetInputs();
         retryPoll = now + 300;
-        Note(message);
+        Note(message, issue: failure ? reason : null);
     }
 
     private void QueueLaunch(RouteMode mode, string reason)

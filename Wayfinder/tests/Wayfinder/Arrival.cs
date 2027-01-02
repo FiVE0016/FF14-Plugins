@@ -55,6 +55,32 @@ internal static partial class Program
 
         var q = new QuestEntry(68552, "示例", 1);
         var target = new Objective(1024622, 42, "目标", 613, new(102, 1, -551), GoalKind.Talk, 95, "测试");
+        var guide = new Expedition();
+        guide.Start(q, 1, 613, RouteMode.Lead, start - 1000);
+        Check(guide.Tick(q, 1, false, 613, target.Position + Vector3.UnitX, [target], start,
+                reachable: _ => false) is { Intent: Intent.Travel, Adjust: true } && guide.Active,
+            "引路到真实 NPC 身边但仍不可交互时继续调整站位");
+        Check(guide.Tick(q, 1, false, 613, target.Position + Vector3.UnitX * 4, [target], start + 650,
+                reachable: _ => true).Intent == Intent.Wait && !guide.Active && !guide.Requested &&
+            guide.Status.Contains("交互范围"), "客户端已允许交互就停止引路，不代点 NPC");
+        guide.Start(q, 1, 613, RouteMode.Lead, start - 1000);
+        Check(guide.Tick(q, 1, false, 613, target.Position, [target], start,
+                reachable: _ => throw new InvalidOperationException(), rangeAvailable: false).Intent == Intent.Wait &&
+            !guide.Active && !guide.Requested && guide.Status.Contains("定位点"), "接口缺失时只确认定位点，不绕行或代点");
+        guide.Start(q, 1, 613, RouteMode.Continuous, start - 1000);
+        Check(guide.Tick(q, 1, false, 613, target.Position, [target], start,
+                reachable: _ => true, rangeAvailable: false).Intent == Intent.Wait &&
+            guide.NeedsRecovery && guide.Status.Contains("未提交交互"), "未核实可交互时让出自动任务，保留恢复请求");
+        var visit = target with { Kind = GoalKind.Visit, DataId = 0, ObjectId = 0 };
+        guide.Start(q, 1, 613, RouteMode.Lead, start - 1000);
+        Check(guide.Tick(q, 1, false, 613, target.Position, [visit], start,
+                reachable: _ => throw new InvalidOperationException(), rangeAvailable: false).Intent == Intent.Wait &&
+            !guide.Active && !guide.Requested && !guide.Status.Contains("交互范围"),
+            "位置触发目标保留独立半径，无需检查 NPC 交互范围");
+        Check(Expedition.NeedsNativeRange(target with { Kind = GoalKind.TurnIn }) &&
+            Expedition.NeedsNativeRange(target with { Kind = GoalKind.Interact }) &&
+            !Expedition.NeedsNativeRange(target with { Kind = GoalKind.Interact, EventItemId = 2000123 }),
+            "交付对象、场景机关和任务物品距离规则分开");
         var expedition = new Expedition();
         expedition.Start(q, 1, 613, RouteMode.Continuous, start - 1000);
         Intent Step(long time) => expedition.Tick(q, 1, false, 613,

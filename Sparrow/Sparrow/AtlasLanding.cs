@@ -7,12 +7,38 @@ internal sealed partial class AtlasMesh
     // A handoff between walking and flying, never a replacement destination.
     internal readonly record struct Landing(Vector3 Point, float GroundCost, float Score);
 
+    private int LandingCell(Vector3 goal, float tolerance)
+    {
+        int x = (int)MathF.Round(goal.X / size), z = (int)MathF.Round(goal.Z / size);
+        int anchor = Find(x, z, goal.Y, Math.Min(tolerance, .7f));
+        return anchor >= 0 && links[anchor] != 0 ? anchor : -1;
+    }
+
+    internal bool HasLandingCell(Vector3 goal) => LandingCell(goal, .7f) >= 0;
+
+    // A single nearest cell may be outside a wall. Offer a small shortlist
+    // on the requested floor for the live, bidirectional approach check.
+    internal IEnumerable<Vector3> WalkInCells(Vector3 goal)
+    {
+        int x = (int)MathF.Round(goal.X / size), z = (int)MathF.Round(goal.Z / size);
+        int span = (int)MathF.Ceiling(2.75f / size);
+        List<Vector3> candidates = [];
+        for (int i = x - span; i <= x + span; ++i)
+        for (int j = z - span; j <= z + span; ++j)
+        {
+            int cell = Find(i, j, goal.Y, .7f);
+            if (cell >= 0 && links[cell] != 0 && Vector3.DistanceSquared(goal, At(cell)) <= 2.75f * 2.75f)
+                candidates.Add(At(cell));
+        }
+        return candidates.OrderBy(p => Vector3.DistanceSquared(p, goal)).Take(3);
+    }
+
     // Reverse search from the requested floor, not from the nearest visible
     // rooftop. For takeoff, goal is the ground origin and from the far end.
     // The atlas contains walkable spans only. Live collision still has to
     // confirm the vertical corridor, including non-walkable eaves.
     internal Landing[] LandingOptions(Vector3 from, Vector3 goal, float tolerance, bool groundGoal,
-        CancellationToken cancel = default)
+        CancellationToken cancel = default, Vector3? walkInTarget = null)
     {
         cancel.ThrowIfCancellationRequested();
         if (!groundGoal || !(tolerance > 0 && tolerance <= 100) ||
@@ -20,16 +46,15 @@ internal sealed partial class AtlasMesh
 
         // A wide interaction radius can straddle a railing or a floor gap.
         // Require support in the actual target cell, within the original radius.
-        int x = (int)MathF.Round(goal.X / size), z = (int)MathF.Round(goal.Z / size);
-        int anchor = Find(x, z, goal.Y, Math.Min(tolerance, .7f));
-        if (anchor < 0 || links[anchor] == 0) return [];
+        int anchor = LandingCell(goal, tolerance);
+        if (anchor < 0) return [];
         float initial = Vector3.Distance(At(anchor), goal);
         if (initial > tolerance) return [];
 
         // One bounded Dijkstra walk supplies all approaches. Move enforces the
         // same reciprocal links, height limits and corner checks as AtlasPath.
         const int visitLimit = 2048;
-        const float maxWalk = 18;
+        float maxWalk = walkInTarget.HasValue ? 32 : 18;
         var costs = new Dictionary<int, float>(512) { [anchor] = initial };
         var queue = new PriorityQueue<int, (float Cost, int Id)>();
         queue.Enqueue(anchor, (initial, anchor));
@@ -41,6 +66,15 @@ internal sealed partial class AtlasMesh
             if ((visits++ & 31) == 0) cancel.ThrowIfCancellationRequested();
             var p = At(i);
             bool pad = links[i] == 15 && OpenColumn(i, goal.Y);
+            // Indoor objectives can be several rooms from an open entrance.
+            // Filter before spacing the shortlist so a roof or a lower yard
+            // cannot displace the only usable pad on the target floor.
+            if (pad && walkInTarget is { } target)
+            {
+                var delta = p - target;
+                pad = Math.Abs(delta.Y) <= 1.25f &&
+                    delta.X * delta.X + delta.Z * delta.Z is >= 12.25f and <= 400;
+            }
             float tilt = 0;
             for (int d = 0; d < 8; ++d)
             {

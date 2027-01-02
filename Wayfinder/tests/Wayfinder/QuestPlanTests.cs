@@ -26,9 +26,10 @@ internal static partial class Program
         CatalogQuest Ready(uint id) => Item(id, QuestStatus.Estimated);
         CatalogQuest Active(uint id) => Item(id, QuestStatus.Active);
         CatalogQuest Done(uint id) => Item(id, QuestStatus.Completed);
-        QuestPlan Plan(CatalogQuest[] rows, byte sequence = 1, bool skip = false, bool change = false) =>
+        QuestPlan Plan(CatalogQuest[] rows, byte sequence = 1, bool skip = false, bool change = false,
+            HashSet<uint>? blacklist = null) =>
             QuestCatalog.BuildPlan(entries, rows.ToDictionary(q => q.Id), rows.Where(q => q.Completed).Select(q => q.Id).ToHashSet(),
-                rows.Where(q => q.Accepted).ToDictionary(q => q.Id, _ => sequence), series, rows[0].Id, skip, change);
+                rows.Where(q => q.Accepted).ToDictionary(q => q.Id, _ => sequence), series, rows[0].Id, skip, change, blacklist);
 
         var start = Plan([Need(70971), Need(70830), Ready(70829), Done(70828)]);
         Check(start.Next?.Id == 70829 && start.Rows.Select(r => r.Id).SequenceEqual([70971u, 70830u, 70829u, 70828u])
@@ -85,6 +86,35 @@ internal static partial class Program
             Plan([Need(70830), Item(70829, QuestStatus.Pending)]).Next == null &&
             Plan([Need(70830), Item(70829, QuestStatus.Unobtainable)]).Next == null &&
             Plan([Need(70830)]).Next == null, "跳过武器、待核实、不可获得、缺失前置均不派发");
+        var book = QuestCatalog.FromSnapshot(entries, series, Need(70830), Ready(70829), Done(70828),
+            Active(70480), Ready(70473) with { WeaponTask = true });
+        var before = book.Version;
+        bool CanContinue() => book.Plan(70830).Next?.Id == 70829 && book.PlanNext(70830)?.Id == 70829 &&
+            book.Successor(70828, [], default, 1186)?.Id == 70829;
+        Check(CanContinue() && book.ForAutomation(false).Length == 5 &&
+            book.ForAutomation(true).All(q => !q.WeaponTask), "先建立前置、续接和批量候选缓存");
+        book.SetBlacklist(new HashSet<uint> { 70829, 70480 });
+        var blocked = book.Plan(70830);
+        Check(blocked is { Next: null, BlockedByBlacklist: true } && blocked.Reason.Contains("黑名单") &&
+            blocked.Rows.Any(r => r.Id == 70829 && !r.Satisfied && r.Detail.Contains("黑名单")) &&
+            book.PlanNext(70830) == null && book.Successor(70828, [], default, 1186) == null &&
+            book.Plan(70480).BlockedByBlacklist && book.PlanNext(70480) == null,
+            "黑名单即时拦截已接任务、未接前置和章节续接，仍可查看路径和原因");
+        Check(book.ForAutomation(false).Length == 3 && book.ForAutomation(true).All(q =>
+            !q.WeaponTask && q.Id is not (70829 or 70480)) && book.ForAutomation(false).Any(q => q.WeaponTask) &&
+            book.Rows.Length == 5 && book.Find(70480)?.Accepted == true && book.Find(70829)?.CanOffer == true &&
+            book.Version == before, "黑名单与武器筛选独立，保留原始任务状态及目录回执版本");
+        book.SetBlacklist(new HashSet<uint>());
+        Check(CanContinue() && book.ForAutomation(false).Length == 5 && book.PlanNext(70480)?.Id == 70480,
+            "移出黑名单立即重算当前快照");
+        Check(Plan([Need(70709), Active(70480), Ready(70690)], blacklist: [70480]).BlockedByBlacklist &&
+            Plan([Need(70546), Done(70545), Active(70433)], blacklist: [70433]).BlockedByBlacklist &&
+            Plan(changeOnly, change: true, blacklist: [70829]).BlockedByBlacklist,
+            "普通、额外及换职前置只要必需且被禁止就不派发");
+        Check(Plan([Need(65550), Ready(66229), Done(66005), Active(65756)], blacklist: [65756]).Next?.Id == 66229 &&
+            Plan([Need(70709), Done(70480), Ready(70690)], blacklist: [70480]).Next?.Id == 70690 &&
+            Plan([Ready(70701), Active(70473)], sequence: 2, blacklist: [70473]).Next?.Id == 70701,
+            "可改走合法任选分支，保留真实完成或已达阶段的前置条件");
         // Current CN junctions are all-of only. Combine two real groups to
         // make sure an optional branch never bypasses a required extra link.
         entries[70724] = entries[70724] with { Row = entries[65550].Row };

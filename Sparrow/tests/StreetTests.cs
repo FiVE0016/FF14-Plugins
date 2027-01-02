@@ -7,6 +7,7 @@ internal static class StreetTests
     public static void Run(Action<bool,string> check)
     {
         GateChecks(check);
+        Precision(check);
         var start = Vector3.Zero;
         int failures = 0;
         foreach (var (description,scene,goal,tolerance,expected) in new (string,Road,Vector3,float,bool)[] {
@@ -89,6 +90,10 @@ internal static class StreetTests
         check(Cost(100)>Cost(45100) && Cost(45100)>0 && Cost(90100)==0,"verified collision cost decays for 90 seconds");
         Seed(Obstruction.NoProgress);
         check(Cost(100)>Cost(30100) && Cost(60100)==0,"no-progress cost decays for 60 seconds");
+        memory.Report(start,-x*5,Obstruction.NoProgress,150);
+        memory.Report(start,Vector3.UnitZ*5,Obstruction.NoProgress,200);
+        check(float.IsFinite(Cost(250)) && Cost(250)>0,
+            "earlier stalls stay costly without permanently sealing exits");
         Seed();
         var remembered = memory.Apply(free,100);
         check(remembered.Cost(x*5,start)==0 && remembered.Cost(start,Vector3.UnitZ*4)==0 &&
@@ -208,6 +213,48 @@ internal static class StreetTests
     }
 
     // Analytic road surfaces, not a capture of any player's district.
+    private static void Precision(Action<bool,string> check)
+    {
+        Vector3 from=Vector3.Zero,goal=new(10,0,0);
+        var risk=ThreatMap.Empty;
+        foreach(var (pitch,expected,fine) in new[] {(.625f,.5f,.25f),(.8f,.8f,.4f),(1.25f,1.25f,.25f)})
+        {
+            Vector3 a=new(-8,0,-8),b=new(-8,0,8),c=new(16,0,8),d=new(16,0,-8);
+            var atlas=AtlasMesh.Bake([new(a,b,c),new(a,c,d)],pitch);
+            var live=new Terrain(new Road(wall:1.6f,edge:3f)){LiveMesh=atlas};
+            var p=new Planner(from,goal,TravelMode.Ground,1,live,risk);
+            for(int n=0;n<2000 && !p.Advance(48);n++){}
+            check(p.LocalSpacing==expected && p.FineSpacing==fine && p.RefinedNodes is >0 and <=224 && p.Reached,
+                $"adaptive lattice {pitch} refines a local wall without densifying the whole area");
+            var open=new Planner(from,goal,TravelMode.Ground,1,new Terrain(new Road()){LiveMesh=atlas},risk);
+            check(open.Advance(500) && open.RefinedNodes==0 && open.Reached,"clear ground needs no fine search");
+        }
+        var bend=new Vector3(1,0,0);var next=new Vector3(1,0,3);
+        var road=new Terrain(new Road());
+        Vector3 Aim(Terrain scene)=>RouteSession.LeadTurn(scene,from,bend,next,TravelMode.Ground,false,goal,1,risk,risk);
+        check(Aim(road).Z is >0 and <.5f,"verified turn leads the heading inside the bend radius");
+        check(Aim(new Terrain(new Road(wall:5,edge:.6f)))==bend,"turn never steers through a wall");
+        var shortStairs=new Terrain(new StairProbe(false));
+        check(shortStairs.GroundLine(from,new(.62f,-.48f,0),out var flat) && !flat,
+            "an offset pair of supported .24m descending stairs fits one probe");
+        check(!new Terrain(new StairProbe(true)).GroundLine(from,new(.62f,-.48f,0),out _),
+            "a single .48m step down remains blocked");
+        var narrow=new Terrain(new Road(narrow:true));
+        var z=new Vector3(0,0,.51f);
+        check(narrow.GroundLine(z,z+goal*.6f,out _),"foot traffic fits the passage");
+        narrow.Riding=true;
+        check(!narrow.GroundLine(z,z+goal*.6f,out _),"mounted clearance is checked separately");
+    }
+    private sealed class StairProbe(bool ledge):IProbe
+    {
+        public bool Cast(Vector3 p,Vector3 dir,float length,out Vector3? hit)
+        {
+            float y=p.X<.33f ? 0 : p.X<.55f && !ledge ? -.24f : -.48f;
+            hit=dir==-Vector3.UnitY && p.Y>=y && p.Y-length<=y ? p with { Y=y } : null;
+            return true;
+        }
+    }
+
     internal sealed class Road(bool narrow = false, float wall = 0, float edge = .9f, bool stairs = false,
         float slope = 0, bool bump = false) : IProbe
     {

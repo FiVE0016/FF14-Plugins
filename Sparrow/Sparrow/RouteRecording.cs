@@ -127,10 +127,27 @@ public sealed partial class Plugin
             }
             recording.Footing=leg.Footing;
 #endif
+            RoadEvidence? edge=null;
+#if JOURNAL
+            // Only learn stationary terrain failures with a second, known
+            // collision probe. No learning from a stall, unloaded scene,
+            // moving entity, submerged route or externally supplied path.
+            if(leg.BlockedAt is {} contact && atlasZone==zone && atlas is {} mesh &&
+                leg.Footing is "高差未通过" or "下坡支撑不连续" or "身体净空未通过" &&
+                obstacles.ConfirmedTarget(contact,now) is {} toward)
+            {
+                var dir=(toward-contact) with {Y=0};
+                // A live body obstruction on open static ground may be a
+                // temporary door or actor. Require a static boundary too.
+                if(leg.Footing!="身体净空未通过" ||
+                    mesh.Project(contact+Vector3.Normalize(dir)*.8f,mesh.Pitch*.76f)==null)
+                    edge=new(instance,mesh.Count,toward);
+            }
+#endif
             bool sampled=recording.Sample(now,position,leg.Goal,directSlide?leg.Goal:leg.Aim,plan,
                 leg.CompletePath.Count!=0?leg.CompleteIndex:leg.Index,mode,state,
                 waitingForScene?"等待地形":leg.Status,note,leg.Issue,
-                leg.ExpectedLanding,leg.BlockedAt,recordedFloor,leg.Replans,risk.LiveCount,end!=null);
+                leg.ExpectedLanding,leg.BlockedAt,recordedFloor,leg.Replans,risk.LiveCount,end!=null,edge);
 #if JOURNAL
             if(sampled && JourneyJournal.Enabled)
             {
@@ -151,7 +168,7 @@ public sealed partial class Plugin
             {
                 var tape=recording.Snapshot(end switch
                 {
-                    Phase.Cancelled=>"取消或让出", Phase.Arrived=>"到达",Phase.Failed=>"受阻",_=>"记录中"
+                    Phase.Cancelled=>"取消或让出", Phase.Arrived=>"到达", Phase.Nearby=>"仅到附近", Phase.Failed=>"受阻", _=>"记录中"
                 });
                 store.Save(tape);
             }

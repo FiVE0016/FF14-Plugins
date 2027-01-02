@@ -69,6 +69,10 @@ namespace LocalToolkit
         private sealed class CityMenu
         {
             internal int Calls;
+            internal bool? Door = true;
+            internal bool? AtDoor(HousingAddress address) => Door;
+            internal bool AtWardHub(HousingAddress address) => false;
+            internal bool AtWardShard(HousingAddress address, int division, Vector3 point) => false;
             internal bool StartWard(HousingMenu ward, HousingAddress address, long now) => ++Calls == 1;
             internal void Reset() { }
         }
@@ -214,6 +218,26 @@ namespace LocalToolkit
                 check(!run.Active && !run.outcome.Contains("已抵达"), "到错小区不算成功");
 
                 var door = HousingPlots.Entrance(api, city.Zone, plot)!.Value;
+                check(HousingPlots.MatchesDoor(api, address, door) &&
+                    !HousingPlots.MatchesDoor(api, address, door + Vector3.UnitY * 2) &&
+                    !HousingPlots.MatchesDoor(api, address, new Vector3(float.NaN)) &&
+                    !HousingPlots.MatchesDoor(api, address, HousingPlots.Entrance(api, city.Zone, plot <= 30 ? plot + 30 : plot - 30)!.Value),
+                    "入口实体须在指定住宅地块同层，拒绝扩建区错位");
+                foreach (bool? canReach in new bool?[] { null, false, true })
+                {
+                    var test = new QuickWorldVisit(api, server);
+                    test.client.RowId = server.Id;
+                    test.client.TerritoryType = city.Zone;
+                    HousingMenu.Ward = address.Ward;
+                    HousingMenu.Division = address.Division;
+                    test.RequestHouse(address);
+                    test.menu.Door = canReach;
+                    var goal = test.residence!;
+                    check(!test.AcceptDoor(goal, door + Vector3.UnitY * 2), "门外验证排除上下层重合");
+                    check(test.AcceptDoor(goal, door + Vector3.UnitX * 2) == (canReach == true), "两米外需核实房门交互");
+                    if (canReach != true)
+                        check(test.AcceptDoor(goal, door) && test.outcome.Contains("未确认房门可交互"), "没有实体回执时仅报告室外定位点");
+                }
                 var street = HousingPlots.Street(api, city.Zone, plot)!.Value;
                 var nodes = LocalToolkit.HousingNetwork.Nodes(api, city.Zone).Where(n => n.Division == address.Division);
                 var far = nodes.OrderByDescending(n => Vector3.DistanceSquared(street, n.Position)).First();

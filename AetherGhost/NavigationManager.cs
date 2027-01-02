@@ -228,6 +228,9 @@ internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, 
     private long waitUntil;
     internal string Status { get; private set; } = "准备地面寻路。";
 
+    internal bool OnFlagFloor(Vector3 position) => flag.HasValue && route != null && binding is { } active &&
+        navigation.IsCurrent(active) && MathF.Abs(position.Y - destination.Y) <= 1.5f;
+
     internal GroundState Poll(long now, Vector3 position)
     {
         if (binding is not { } active)
@@ -255,7 +258,7 @@ internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, 
                     VnavNavigation second => second.FlagPoint(selected.Provider),
                     _ => null,
                 };
-                if (target is not { } point || Vector2.DistanceSquared(new(point.X, point.Z), xz) > 16)
+                if (target is not { } point || !FlagRoute.Within(xz, point, FlagRoute.Radius))
                     return GroundState.Pending;
             }
             if (target == null || !float.IsFinite(Vector3.DistanceSquared(position, target.Value)))
@@ -284,7 +287,9 @@ internal sealed class GroundLeg(NavigationManager navigation, Vector3? crystal, 
             return Stop("算路超时、当前位置或导航状态已变化。");
         if (!query.IsCompleted) return GroundState.Pending;
         if (query.IsCanceled || !state.CanSubmit(active.Engine)) return Stop("算路已取消或其他导航正在工作。");
-        if (query.IsFaulted || !Valid(query.Result, destination)) return Next();
+        if (query.IsFaulted || !Valid(query.Result, destination) ||
+            flag is { } pin && (!FlagRoute.Within(pin, query.Result[^1], FlagRoute.Radius) ||
+                MathF.Abs(query.Result[^1].Y - destination.Y) > 1.5f)) return Next();
         var points = query.Result.ToList();
         if (!navigation.Poll(true).CanSubmit(active.Engine) || !navigation.IsCurrent(active))
             return Stop("提交前导航状态已变化。");

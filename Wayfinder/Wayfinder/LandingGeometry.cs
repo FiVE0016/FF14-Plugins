@@ -74,6 +74,32 @@ internal static unsafe class LandingGeometry
         return Probe(top.Point, top.Point);
     }
 
+    // Roofs may be much higher than mount clearance. Test both faces because
+    // some roofs only collide from above. A missing scene is never open sky.
+    private static bool Overhead(BGCollisionModule* bg, Vector3 foot)
+    {
+        var bottom = foot + Vector3.UnitY * .25f;
+        const float height = 14;
+        return Hit(bg, bottom, Vector3.UnitY, height, out _) ||
+            Hit(bg, bottom + Vector3.UnitY * height, -Vector3.UnitY, height, out _);
+    }
+
+    internal static bool Covered(Vector3 point)
+    {
+        var bg = Scene();
+        return bg != null && Expedition.Valid(point) && Overhead(bg, point);
+    }
+
+    // A walking handoff need not see through a wall. Still require dry,
+    // supported ground at the actor's level and an open descent column.
+    internal static Vector3? WalkInPad(Vector3 requested, Vector3 actor)
+    {
+        var bg = Scene();
+        var at = requested with { Y = actor.Y };
+        if (bg == null || Probe(at, at) is not { } foot || Overhead(bg, foot)) return null;
+        return foot;
+    }
+
     internal static Vector3? Probe(Vector3 requested, Vector3 actor)
     {
         if (!Expedition.Valid(requested) || !Expedition.Valid(actor)) return null;

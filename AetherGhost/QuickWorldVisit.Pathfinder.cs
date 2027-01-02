@@ -42,9 +42,7 @@ internal sealed partial class QuickWorldVisit
             return false;
         // A combined world + plot request can reach the door without entering
         // the native world menu or starting a second journey.
-        journey = Trip.House;
-        Finish($"已抵达{house.Address.Label}门外。");
-        return true;
+        return objects.LocalPlayer is { } actor && AcceptDoor(house, actor.Position);
     }
 
     // Only called after departure preparation. Never replace a native menu,
@@ -93,7 +91,7 @@ internal sealed partial class QuickWorldVisit
             var address = house.Address;
             if (InDestinationDivision(house))
             {
-                waypoint = new(address.District.Zone, house.Door, 3, "住宅门外");
+                waypoint = new(address.District.Zone, house.Door, 1, "住宅门外");
                 result = pathfinder.GoTo(address.District.Zone, house.Door);
             }
             else result = pathfinder.GoToPlot(address.District.Zone, address.Ward, address.Plot,

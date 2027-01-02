@@ -62,6 +62,7 @@ internal sealed partial class FlagTravel : IDisposable
     private readonly TravelRecovery recovery = new();
     private DepartureSweep? departure;
     private bool reached;
+    private float dismountRadius;
     private uint landing;
     internal bool Busy { get; private set; }
     internal bool Registered { get; }
@@ -223,7 +224,11 @@ internal sealed partial class FlagTravel : IDisposable
         MathF.Abs(x) < 10_000 && MathF.Abs(z) < 10_000;
 
     internal static bool Arrived(uint expected, uint actual, Vector2 target, Vector3 position) =>
-        expected != 0 && expected == actual && Vector2.DistanceSquared(target, new(position.X, position.Z)) <= 25f;
+        expected != 0 && expected == actual && FlagRoute.Within(target, position, FlagRoute.Radius);
+
+    internal static bool SafeStop(bool sameLayer, bool grounded, uint expected, uint actual,
+        Vector2 target, Vector3 position) => sameLayer && grounded && expected != 0 && expected == actual &&
+        FlagRoute.Within(target, position, FlagRoute.SafeStopRadius);
 
     internal static bool CanCancel(bool pending, bool sameProvider, bool mine) => pending && sameProvider && mine;
 
@@ -356,7 +361,7 @@ internal sealed partial class FlagTravel : IDisposable
         if (dismount != null)
         {
             if (!OriginalFlag() || CurrentMap() != TargetMap ||
-                !Arrived(territory, client.TerritoryType, target, local.Position))
+                territory != client.TerritoryType || !FlagRoute.Within(target, local.Position, dismountRadius))
             { End("已离开旗标，不执行下马。"); return; }
             var state = dismount.Dismount(now);
             if (state == Wayfinder.TravelState.Waiting && now < dismountUntil)
@@ -451,9 +456,23 @@ internal sealed partial class FlagTravel : IDisposable
                 sparrowFailed = sparrow.RouteFailed;
                 EndRoute(Status);
             }
+            else if (result == SparrowTravel.Result.SafeStop)
+            {
+                // An alternate landing is terminal but never an exact arrival. Do not
+                // retry, switch engines or auto-dismount on behalf of an imprecise stop.
+                cancel = true;
+                var grounded = !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Jumping] &&
+                    !flags[ConditionFlag.Diving] && !flags[ConditionFlag.Swimming] && flagRide?.Flying != true;
+                if (!SafeStop(CurrentMap() == TargetMap, grounded, territory, client.TerritoryType, target, local.Position))
+                { End("未核实旗标附近的安全落点，已停止。"); return; }
+                var distance = Vector2.Distance(target, new(local.Position.X, local.Position.Z));
+                End($"未能抵达旗标，已停在附近安全点，距旗标 {distance:F2} 米。");
+            }
             else if (result == SparrowTravel.Result.Arrived)
             {
-                if (CurrentMap() == TargetMap && Arrived(territory, client.TerritoryType, target, local.Position)) Arrive();
+                var radius = sparrow.ArrivalRadius;
+                if (CurrentMap() == TargetMap && territory == client.TerritoryType &&
+                    FlagRoute.Within(target, local.Position, radius)) Arrive(radius);
                 else
                 {
                     sparrowFailed = true;
@@ -481,7 +500,7 @@ internal sealed partial class FlagTravel : IDisposable
                 flags[ConditionFlag.InFlight] || flags[ConditionFlag.Diving] || flags[ConditionFlag.Casting] || flags[ConditionFlag.OccupiedInEvent] ||
                 flags[ConditionFlag.WatchingCutscene] || !OriginalFlag())
             { End("旗标、区域或角色状态已变化。"); return; }
-            if (Arrived(territory, client.TerritoryType, target, local.Position))
+            if (Arrived(territory, client.TerritoryType, target, local.Position) && ground.OnFlagFloor(local.Position))
             { Arrive(); return; }
             var result = ground.Poll(now, local.Position);
             if (result == GroundState.Stopped) End(ground.Status);
@@ -748,7 +767,7 @@ internal sealed partial class FlagTravel : IDisposable
     private static void Observe(Task task) => _ = task.ContinueWith(static t => _ = t.Exception,
         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-    private void Arrive()
+    private void Arrive(float radius = FlagRoute.Radius)
     {
         if (flags[ConditionFlag.InFlight] || flagRide?.Flying == true)
         { cancel = true; End("未确认安全降落，请手动着陆。"); return; }
@@ -760,6 +779,7 @@ internal sealed partial class FlagTravel : IDisposable
             ground?.Release();
             ground = null;
             dismount = new(flags, objects, client, data);
+            dismountRadius = radius;
             dismountUntil = Environment.TickCount64 + 6000;
             Status = "已抵达旗标，正在确认下马。";
             return;

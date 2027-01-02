@@ -116,7 +116,28 @@ internal sealed unsafe partial class QuestReader
                 return [hunt with { Kind = GoalKind.Fight, ProgressVerified = true, BaseId = 0, EventItemId = 0,
                     Reason = $"已触发任务怪，收集进度 {collected}/{hunt.HuntTotal}" }];
         }
-        var pending = sites.Where(s => !hints.Done.Contains(s.LevelId)).ToArray();
+        // A collection can have several sources for one counter. Only the
+        // matching TODO marker is finished, not the whole quest or a sibling.
+        var pending = sites.Where(s => !hints.Done.Contains(s.LevelId) &&
+            !(s.Search is { Length: > 0 } && hints.ByMarker.TryGetValue(s.LevelId, out var count) &&
+              count.Total > 0 && count.Completed >= count.Total)).ToArray();
+        // A checked object need not have yielded an item. Test its bit and
+        // the group's counter separately, without changing the cached sites.
+        if (variables.Length == 6 && pending.Any(s => s.Search is [{ SearchMask: > 0 }, ..]))
+        {
+            List<Site> open = [];
+            foreach (var site in pending)
+            {
+                if (site.Search is not [{ SearchMask: > 0 } first, ..] links) { open.Add(site); continue; }
+                var value = variables[first.SearchGate / 2];
+                var count = first.SearchGate % 2 == 0 ? value >> 4 : value & 15;
+                if (count >= first.SearchTotal) continue;
+                var flags = variables[5];
+                var left = links.Where(t => (flags & t.SearchMask) == 0).ToArray();
+                if (left.Length != 0) open.Add(site with { Search = left });
+            }
+            pending = open.ToArray();
+        }
         var journal = pending.Any(s => hints.Active.Contains(s.LevelId));
         var map = pending.Any(s => hints.Map.Contains(s.LevelId));
         if (pending.Length > 0 && pending.All(s => s.AllRequired))

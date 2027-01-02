@@ -2,6 +2,17 @@ using System.Numerics;
 
 namespace Sparrow;
 
+// Isolate the handover from the asynchronous static-mesh worker. The hint
+// only selects the target for the live planner, never an approved flight.
+internal sealed partial class RouteSession
+{
+    internal void SeedAirTurn(Vector3 turn)
+    {
+        hints=[turn];
+        Plan(origin,plannedRisk,plannedAt,"飞行接段测试");
+    }
+}
+
 internal static class FlightChecks
 {
     internal static void Run(Action<bool,string> check)
@@ -56,6 +67,48 @@ internal static class FlightChecks
         }
         check(changed.State==Phase.Active && changed.Aim==null && changed.Status.Contains("威胁已变"),
             "reject a prepared flight when the latest risk is higher");
+        // The next search should already be visiting the far side of the
+        // first ledge with seven points left in the current segment.
+        var ledgeAhead=new Planes(floor:0,lo:43,hi:46);
+        var approach=new RouteSession(new Terrain(ledgeAhead),low,new(80,.1f,0),.65f,TravelMode.Flight,free,0)
+            { Airborne=true };
+        int time=0;
+        while (time<1000 && approach.Aim==null) approach.Tick(low,free,time+=16);
+        check(approach.Path.Count>6 && ledgeAhead.FurthestX<46,"dense approach before an elevated shelf");
+        for(int n=1;n<=5;n++) approach.Tick(low+Vector3.UnitX*(.32f*n),free,time+=16);
+        check(ledgeAhead.FurthestX>46 && approach.Index==0 && approach.Aim is { X:<8 },
+            "flight prepares early by travel time but still steers only on the approved segment");
+
+        // Two consecutive six-metre ascents as seen in an in-flight search.
+        Vector3[] tower=[new(6,0,0),new(6,6,0),new(6,12,0),new(12,12,0)];
+        List<Vector3> Blend(Terrain terrain,IRisk risk)
+        {
+            var path=tower.ToList();
+            foreach(var _ in terrain.Flight(new(30,12,0),1).BlendClimbs(terrain,Vector3.Zero,path,risk)) {}
+            return path;
+        }
+        var sky=new Terrain(new Planes());
+        var slope=Blend(sky,free);
+        check(slope.SequenceEqual([new(3,3,0),new(6,6,0),new(9,9,0),tower[^1]]),
+            "blend consecutive vertical climbs across a checked approach and departure");
+        check(Blend(sky,new Overhead()).SequenceEqual(tower),
+            "do not convert a climb to an exposed slope");
+        var shaft=new Terrain(new Shaft());
+        check(Blend(shaft,free).SequenceEqual(tower) &&
+            tower.Prepend(Vector3.Zero).Zip(tower).All(e=>shaft.Clear(e.First,e.Second,TravelMode.Flight)),
+            "keep the actual climb through a narrow opening when both inclined approaches are blocked");
+
+        Vector3 NextClimb(Terrain terrain)
+        {
+            var leg=new RouteSession(terrain,Vector3.Zero,new(12,12,0),.5f,TravelMode.Flight,free,0)
+                { Airborne=true };
+            leg.SeedAirTurn(new(12,0,0));
+            for(int i=1;i<=24;i++) leg.Tick(new(i*.32f,0,0),free,i*16);
+            return leg.Aim ?? throw new InvalidOperationException("The join lost steering");
+        }
+        check(NextClimb(sky).Y>1 && NextClimb(new Terrain(new Planes(roof:3,lo:4,hi:11.7f))).Y==0,
+            "round a climb between plans only when a direct live sweep clears the overhang");
+
         var near=new Vector3(1.8f,0,0);
         var land=Solve(flat,low,near);
         check(land.Reached && land.Path.Count==1 &&
@@ -130,16 +183,31 @@ internal static class FlightChecks
         public float Cost(Vector3 from,Vector3 to) => Math.Max(from.Y,to.Y)>1.1f?1:0;
     }
 
+    private sealed class Shaft : IProbe
+    {
+        public bool Cast(Vector3 origin,Vector3 direction,float distance,out Vector3? hit)
+        {
+            hit=null;
+            if (Math.Abs(direction.Y)<1e-5f) return true;
+            float t=(5-origin.Y)/direction.Y;
+            if (t>=0 && t<=distance && Math.Abs(origin.X+direction.X*t-6)>.45f)
+                hit=origin+direction*t;
+            return true;
+        }
+    }
+
     // Horizontal and vertical collision surfaces with a finite span along X.
     private sealed class Planes(float? floor=null,float? roof=null,float? wall=null,bool both=false,
         float lo=float.NegativeInfinity,float hi=float.PositiveInfinity) : IProbe
     {
         internal int Calls;
+        internal float FurthestX;
         internal float? Floor=floor;
 
         public bool Cast(Vector3 origin,Vector3 direction,float distance,out Vector3? hit)
         {
             Calls++;
+            FurthestX=Math.Max(FurthestX,origin.X);
             Vector3? best=null;
             Plane(Floor,origin.Y,direction.Y);
             Plane(roof,origin.Y,direction.Y);

@@ -40,9 +40,11 @@ internal sealed partial class WayNavigation
         private readonly NavigationChannel ready = new(pi.GetIpcSubscriber<bool>("Sparrow.Ready"));
         private readonly NavigationChannel busy = new(pi.GetIpcSubscriber<bool>("Sparrow.Busy"));
         private readonly NavigationChannel driving = new(pi.GetIpcSubscriber<ulong, bool>("Sparrow.Driving"));
+        private readonly NavigationChannel refine = new(pi.GetIpcSubscriber<ulong, Vector3, float, bool>("Sparrow.RefineFlight"));
         private readonly NavigationChannel start = new(pi.GetIpcSubscriber<Vector3, float, int, ulong>("Sparrow.Start"));
         private readonly NavigationChannel direct = new(pi.GetIpcSubscriber<Vector3, float, ulong>("Sparrow.Direct"));
         private readonly NavigationChannel exit = new(pi.GetIpcSubscriber<uint, ExitHint>("Sparrow.Exit"));
+        private readonly NavigationChannel pads = new(pi.GetIpcSubscriber<uint, Vector3, Task<Vector3[]>>("Sparrow.LandingOptions"));
         private readonly NavigationChannel nearest = new(pi.GetIpcSubscriber<Vector3, float, float, Vector3?>("Sparrow.Nearest"));
         private readonly NavigationChannel state = new(pi.GetIpcSubscriber<ulong, int>("Sparrow.State"));
         private readonly NavigationChannel stop = new(pi.GetIpcSubscriber<ulong, bool>("Sparrow.Stop"));
@@ -81,6 +83,16 @@ internal sealed partial class WayNavigation
             return send(destination, tolerance, mode);
         }
 
+        internal bool RefineFlight(Assembly provider, ulong token, Vector3 point)
+        {
+            try
+            {
+                return State(provider, token) == SparrowState.Active && Busy(provider) &&
+                    Handler<Func<ulong, Vector3, float, bool>>(refine, provider)?.Invoke(token, point, NpcLanding.Tolerance) == true;
+            }
+            catch (Exception) { return false; }
+        }
+
         internal bool HasDirect(Assembly? provider) => Ready(provider) &&
             Handler<Func<Vector3, float, ulong>>(direct, provider!) != null;
 
@@ -96,6 +108,12 @@ internal sealed partial class WayNavigation
         {
             try { return Handler<Func<uint, ExitHint>>(exit, provider)?.Invoke(target) ?? default; }
             catch (Exception) { return default; } // Optional on older builds.
+        }
+
+        internal Task<Vector3[]>? LandingOptions(Assembly provider, uint area, Vector3 point)
+        {
+            try { return Handler<Func<uint, Vector3, Task<Vector3[]>>>(pads, provider)?.Invoke(area, point); }
+            catch (Exception) { return null; }
         }
 
         internal Vector3? Ground(Assembly provider, Vector3 at, float horizontal = .6f, float vertical = .65f)
@@ -143,6 +161,29 @@ internal sealed partial class WayNavigation
             if (sparrow.Ground(sp!, at, 0, 4) is { } floor && WaterPassage.Shore(player, at, floor))
                 return floor;
         return null;
+    }
+
+    internal Task<Vector3[]>? LandingOptions(Objective actor, long now)
+    {
+        if (disposed || ManualMovement || Stopping || Territory?.Invoke() != actor.Territory) return null;
+        Scan(now);
+        return sp != null && sparrow.Ready(sp) ? sparrow.LandingOptions(sp, actor.Territory, actor.Position) : null;
+    }
+
+    internal bool SparrowFlight => !disposed && !Stopping && !Pathfinder.Active && sparrowToken != 0 &&
+        spatial && !waterPath && !routeIntent.LiveHunt && !adjusting;
+
+    internal bool RefineFlight(Vector3 player, Vector3 point, long now)
+    {
+        if (!SparrowFlight || ManualMovement || !WayRoute.Valid(player, point, NpcLanding.Tolerance) ||
+            !CanReleaseAtGoal(player, now, retarget: true) || sp == null ||
+            !sparrow.RefineFlight(sp, sparrowToken, point)) return false;
+        // Keep the token and provider. MoveSpatial will follow this new goal
+        // on this very tick, without treating it as a target change or stall.
+        goal = point;
+        motion = default;
+        stalls = 0;
+        return true;
     }
 
     private TravelState StartSparrow(Vector3 requested, float tolerance, long now)

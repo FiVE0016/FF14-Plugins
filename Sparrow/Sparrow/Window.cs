@@ -167,8 +167,32 @@ public sealed partial class Plugin
             refresh |= changed;
             savedAt = Environment.TickCount64 + 350;
         }
+        ImGui.Spacing();
+        Section("路线图");
+        if (Switch("显示地形采样点", ref settings.ShowMapSamples))
+            savedAt = Environment.TickCount64 + 350;
+        SuiteUi.Help("用于排查寻路问题。绿色表示同层地面采样，橙色表示网格边缘。显示或隐藏采样点不改变寻路精度。");
         SuiteUi.Section("外观", Amber, EdgeInk, () => SuiteUi.Help("调整配色与透明度。预览满意后点击「保存配色」。"));
         colors.Draw(settings.UiColors,0,value=>{ settings.UiColors=value; savedAt=Environment.TickCount64+350; });
+    }
+
+    private static void MapPointer(ImDrawListPtr draw, Vector2 at, float rotation, float em)
+    {
+        // World +Z points south. Rotation zero faces +Z in the client.
+        var front = new Vector2(MathF.Sin(rotation), MathF.Cos(rotation));
+        var side = new Vector2(-front.Y, front.X);
+        void Arrow(float scale, uint color)
+        {
+            var tip = at + front * scale;
+            var notch = at - front * (.31f * scale);
+            var tail = at - front * (.71f * scale);
+            var wing = side * (.65f * scale);
+            draw.AddTriangleFilled(tip, tail + wing, notch, color);
+            draw.AddTriangleFilled(tip, notch, tail - wing, color);
+        }
+        var radius = Math.Max(8, em * .69f);
+        Arrow(radius + 3, 0xff151311);
+        Arrow(radius, 0xffffffff);
     }
 
     private void Map(Vector3 here, RouteSession? plan, in AtlasView atlas, bool full)
@@ -185,17 +209,22 @@ public sealed partial class Plugin
             ? Math.Min(plan.Index + 1, plan.Path.Count) : plan.Path.Count;
         int localCount = plan == null ? 0 : localEnd - plan.Index;
         int fullCount = full ? atlas.FullPath.Count - atlas.Next : 0;
-        const uint walked = 0xffe4d149, current = 0xff55baff, global = 0xffffa991, ink = 0xff171310;
-        const uint ground = 0x797fc673, wall = 0xba638bff, destination = 0xff92eead;
+        const uint walked = 0xffe4d149, ink = 0xff171310;
+        const uint ground = 0xb17fc673, wall = 0xcf638bff, destination = 0xff92eead;
+        const uint surfaceInk = 0xff413b36, contourInk = 0xff8a817b;
+        var routeInk = AccentInk;
+        var tile = atlas.Region is { } region && this.atlas?.OnSheet(region, here) == true ? region : null;
+        bool samples = settings.ShowMapSamples && tile?.Debug == true;
         ReadOnlySpan<(bool Visible, uint Tint, string Text)> keys =
         [
-            (full, global, "全程规划"),
-            (localCount > 0, current, "当前段"),
+            (full || localCount > 0, routeInk, "规划路线"),
             (trail.Count > 1, walked, "已走轨迹"),
             (route != null, destination, "终点"),
             (trail.Count > 0 || route != null, 0xffffffff, "自己"),
-            (atlas.Floors is { Count: > 0 }, ground, "地面采样"),
-            (atlas.Walls is { Count: > 0 }, wall, "障碍采样"),
+            (tile != null, 0xff615850, "同层地面"),
+            (tile is { Edges.Length: > 0 }, contourInk, "网格边界"),
+            (samples && tile!.Floors.Length > 0, ground, "地面采样"),
+            (samples && tile!.Walls.Length > 0, wall, "边界采样"),
             (route != null && risk.LiveCount > 0, 0xff5766ff, Busy ? "实时威胁" : "威胁快照"),
             (route != null && risk.StaticCount > 0, 0xff979a9e, "推测范围"),
         ];
@@ -215,6 +244,10 @@ public sealed partial class Plugin
         if (!manualView)
         {
             var view = new RouteView(here);
+            // Keep street context even when stationary, without zooming out
+            // to the entire tile or jumping as a worker publishes a new one.
+            view.Include(here - new Vector3(21, 0, 21));
+            view.Include(here + new Vector3(21, 0, 21));
             for (var i = 0; i < trail.Count; i++) view.Include(trail[i]);
             if (route != null) view.Include(route.Goal);
             if (full)
@@ -246,10 +279,29 @@ public sealed partial class Plugin
         }
 
         Vector2 At(Vector3 p) => middle + (RouteView.Flat(p) - viewCenter) * viewScale;
+        Vector2 Project(Vector2 p) => middle + (p - viewCenter) * viewScale;
         draw.AddRectFilled(low, high, 0xff201d19, 5);
         draw.PushClipRect(low, high, true);
         try
         {
+            if (tile != null)
+            {
+                // Adjacent strips share the same rounded screen coordinate,
+                // preventing hairline cracks when panning or zooming.
+                foreach (var row in tile.Ground)
+                {
+                    var a = Vector2.Max(low, Pixel(Project(row.Start)));
+                    var b = Vector2.Min(high, Pixel(Project(row.End)));
+                    if (b.X > a.X && b.Y > a.Y) draw.AddRectFilled(a, b, surfaceInk);
+                }
+                foreach (var edge in tile.Edges)
+                {
+                    var a = Pixel(Project(edge.Start));
+                    var b = Pixel(Project(edge.End));
+                    if (b.X < low.X || b.Y < low.Y || a.X > high.X || a.Y > high.Y || a == b) continue;
+                    draw.AddLine(a, b, contourInk);
+                }
+            }
             var grid = RouteView.Grid(viewScale);
             var step = grid * viewScale;
             var origin = At(Vector3.Zero) - low;
@@ -257,21 +309,21 @@ public sealed partial class Plugin
                 draw.AddLine(low + new Vector2(x,0), low + new Vector2(x,size.Y), 0x12ffffff);
             for (var y = origin.Y % step; y < size.Y; y += step)
                 draw.AddLine(low + new Vector2(0,y), low + new Vector2(size.X,y), 0x12ffffff);
-            // These are sparse samples on the player's floor, not polygons.
-            // Don't use them to set the zoom or imply terrain beyond the data.
-            void Samples(IReadOnlyList<Vector3>? points, uint color)
+            if (samples && tile != null)
             {
-                if (points == null) return;
-                var radius = new Vector2(Math.Clamp(viewScale * .4f, .85f, 3.5f));
-                for (int i = 0; i < points.Count; ++i)
+                var radius = new Vector2(Math.Clamp(viewScale * .27f, .85f, 3f));
+                void Samples(Vector2[] points, uint color)
                 {
-                    var p = At(points[i]);
-                    if (!(p.X >= low.X && p.X <= high.X && p.Y >= low.Y && p.Y <= high.Y)) continue;
-                    draw.AddRectFilled(p - radius, p + radius, color);
+                    foreach (var point in points)
+                    {
+                        var p = Project(point);
+                        if (p.X < low.X || p.X > high.X || p.Y < low.Y || p.Y > high.Y) continue;
+                        draw.AddRectFilled(p - radius, p + radius, color);
+                    }
                 }
+                Samples(tile.Floors, ground);
+                Samples(tile.Walls, wall);
             }
-            Samples(atlas.Floors, ground);
-            Samples(atlas.Walls, wall);
             if (route != null)
             {
                 foreach (var (center, radius, live) in risk.Markers())
@@ -280,7 +332,7 @@ public sealed partial class Plugin
                     var r = radius * viewScale;
                     if (p.X+r < low.X || p.Y+r < low.Y || p.X-r > high.X || p.Y-r > high.Y) continue;
                     int segments = Math.Clamp((int)(r * .5f), 12, 64);
-                    draw.AddCircleFilled(p, r, live ? 0x1c4248f5u : 0x077b817fu, segments);
+                    draw.AddCircleFilled(p, r, live ? 0x304248f5u : 0x077b817fu, segments);
                     draw.AddCircle(p, r, live ? 0x995766ffu : 0x555e6269u, segments);
                     draw.AddCircleFilled(p, 2.6f, live ? 0xff5766ffu : 0xff797d82u);
                 }
@@ -300,7 +352,7 @@ public sealed partial class Plugin
                 }
                 void Stroke(uint tint, float thickness)
                 {
-                    if (count >= 2)
+                    if (count >= 2 && (tint >> 24) != 0)
                     {
                         draw.AddPolyline(ref line[0], count, ink, ImDrawFlags.None, thickness + 2);
                         draw.AddPolyline(ref line[0], count, tint, ImDrawFlags.None, thickness);
@@ -311,22 +363,21 @@ public sealed partial class Plugin
                 {
                     for (int i = 0; i < trail.Count; ++i) Append(trail[i]);
                     Append(here, true);
-                    Stroke(walked, 3);
+                    Stroke(walked, 1.75f);
                 }
                 if (full)
                 {
                     Append(position);
                     for (int i = atlas.Next; i < atlas.FullPath.Count; ++i)
                         Append(atlas.FullPath[i], i == atlas.FullPath.Count - 1);
-                    Stroke(global, 6);
+                    Stroke(routeInk, 3);
                 }
                 if (plan != null && localCount > 0)
                 {
                     Append(position);
                     for (int i = plan.Index; i < localEnd; ++i)
                         Append(plan.Path[i], i == localEnd - 1);
-                    Stroke(current, 3);
-                    draw.AddCircleFilled(At(plan.Path[localEnd - 1]), 4, current);
+                    Stroke(routeInk, full ? 4 : 3);
                 }
             }
             finally { ArrayPool<Vector2>.Shared.Return(line); }
@@ -344,11 +395,14 @@ public sealed partial class Plugin
             if (trail.Count > 0 || route != null)
             {
                 var at = At(here);
-                draw.AddCircleFilled(at, 8, ink, 24);
-                draw.AddCircleFilled(at, 5.5f, 0xffffffff, 24);
+                if (objects.LocalPlayer is { } me && float.IsFinite(me.Rotation))
+                    MapPointer(draw, at, me.Rotation, ImGui.GetFontSize());
+                else
+                    draw.AddCircle(at, 5, 0xffffffff, 16, 2);
             }
             if (compact) return;
             var caption = $"上方为北   ·   每格 {grid:0.##} 米";
+            if (tile == null && size.X >= 21 * height) caption += "   ·   暂无同层地形";
             draw.AddText(low + new Vector2(10, 8), 0xffdfd9d4, caption);
             if (ImGui.IsItemHovered() && !ImGui.IsMouseDragging(ImGuiMouseButton.Left) &&
                 ImGui.GetMousePos().Y<=low.Y+height+10)

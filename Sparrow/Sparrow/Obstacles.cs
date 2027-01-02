@@ -13,6 +13,24 @@ internal sealed class Obstacles
         internal long Lifetime => Type is Obstruction.Collision or Obstruction.WaterEntry ? 90000 : 60000;
     }
     private readonly List<Edge> edges = [];
+    internal readonly record struct Hint(Vector3 Point,Vector3 Direction,float Cost);
+    private Hint[] hints=[];
+    private uint hintZone,hintInstance;
+    private long hintsExpire;
+    private (Vector3 From,Vector3 To,long Time)? collision;
+
+    // These bounded, soft costs are separate from one-trip detours. A
+    // fresh live check is required to keep them past their short lease.
+    internal void SetHints(uint area,uint copy,long now,Hint[] verified)
+    {
+        hintZone=area;
+        hintInstance=copy;
+        hintsExpire=now+1400;
+        hints=verified;
+    }
+
+    internal Vector3? ConfirmedTarget(Vector3 from,long now) =>
+        collision is { } hit && hit.From==from && now-hit.Time is >=0 and <200 ? hit.To : null;
     private ulong owner;
     private uint world, zone, instance;
     private Vector3 goal;
@@ -26,6 +44,7 @@ internal sealed class Obstacles
     internal void Clear()
     {
         edges.Clear();
+        collision=null;
         owner = world = zone = instance = 0;
         goal = default;
         exhaustedAt = default;
@@ -81,6 +100,7 @@ internal sealed class Obstacles
         float fraction = MathF.Min(.9f,1.1f/distance);
         var point = from + line*fraction;
         if (!float.IsFinite(point.LengthSquared())) return;
+        if (type==Obstruction.Collision) collision=(from,to,now);
         if (edges.Count == 16) edges.RemoveAt(0);
         edges.Add(new(point,new(line.X/distance,0,line.Z/distance),now,type));
     }
@@ -98,10 +118,17 @@ internal sealed class Obstacles
     // retreating and moving sideways remain possible.
     internal IRisk Apply(IRisk risk,long now,bool swimming=false)
     {
-        if (edges.Count == 0) return risk;
+        bool learned=!swimming && hints.Length!=0 && now<hintsExpire && zone==hintZone &&
+            instance==hintInstance && Bound;
+        if (edges.Count == 0 && !learned) return risk;
         List<Mark> marks = [];
-        foreach (var edge in edges)
+        if(learned)
+            foreach(var h in hints)
+                marks.Add(new(h.Point,h.Direction,1.1f,h.Cost,false));
+        int recentStalls=0;
+        for(int n=edges.Count-1;n>=0;--n)
         {
+            var edge=edges[n];
             if (swimming != (edge.Type == Obstruction.Shore)) continue;
             float weight = 1 - (float)(now-edge.At)/edge.Lifetime;
             if (!(weight is > 0 and <= 1)) continue;
@@ -114,7 +141,12 @@ internal sealed class Obstacles
             // the penalty. A side step and the reverse direction stay open.
             bool hard = edge.Type is Obstruction.NoProgress or Obstruction.WaterEntry or Obstruction.Shore &&
                 now-edge.At < (edge.Type==Obstruction.WaterEntry ? 60000 : 27000);
-            marks.Add(new(edge.Point,edge.Direction,radius,weight*(edge.Type == Obstruction.Collision ? 400 : 240),hard));
+            // A stationary actor can report every direction blocked, e.g.
+            // while immobilized. Earlier stalls still cost a detour, but
+            // must not seal all exits on a fresh ticket. Water stays hard.
+            bool olderStall=edge.Type==Obstruction.NoProgress && ++recentStalls>2;
+            float penalty=olderStall ? 12 : edge.Type == Obstruction.Collision ? 400 : 240;
+            marks.Add(new(edge.Point,edge.Direction,radius,weight*penalty,hard && !olderStall));
         }
         return marks.Count == 0 ? risk : new Avoidance(risk,[..marks]);
     }

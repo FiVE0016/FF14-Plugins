@@ -7,8 +7,28 @@ namespace Wayfinder.OfflineTests;
 
 internal static partial class Program
 {
+    private static void StalledTalkChecks()
+    {
+        var phase = new QuestEntry(66827, "普通对白", 2);
+        var watch = new Expedition();
+        watch.Start(phase, 501, 138, RouteMode.Continuous, 10, waitForUi: true);
+        Check(watch.CanDeferTalk(phase, 501) && !watch.CanDeferTalk(phase, 0) &&
+            !watch.CanDeferTalk(phase, 502) && !watch.CanDeferTalk(phase with { Sequence = 3 }, 501) &&
+            !watch.CanDeferTalk(phase with { Id = 66684 }, 501), "对白暂放前复查原任务、阶段及进度，排除日志变化");
+        watch.Cancel("停止");
+        Check(!watch.CanDeferTalk(phase, 501), "已停止的任务不切换列表");
+        var later = new QuestEntry(66684, "后续", 1);
+        var list = new AcceptedBatch(7, [phase, later], false);
+        list.Finish(false, skipRetry: true);
+        Check(list.Current.Id == later.Id && list.Deferred.SequenceEqual([phase.Id]) &&
+            list.Completed == 0, "同页未推进不记完成，移交下一项");
+        list.Finish(true);
+        Check(!list.RetryDeferred() && list.Completed == 1, "未推进对白不在本轮反复启动");
+    }
+
     private static void AutonomyChecks()
     {
+        StalledTalkChecks();
         Vector3 player = new(120,2,80);
         var area = new Objective(0,0,"",7,player,GoalKind.Unknown,75,"",Marked:true,SearchRadius:40) { Marker=31 };
         var elsewhere = area with { Position = new(200,2,80), Marker = 32 };

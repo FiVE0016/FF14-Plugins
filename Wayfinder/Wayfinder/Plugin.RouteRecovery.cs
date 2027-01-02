@@ -8,10 +8,12 @@ public sealed partial class Plugin
 
     // Only a fully exhausted same-zone walk may generate a new local aim.
     // The relay is released by the same stop path as the underlying lease.
-    private TravelState MoveQuestGround(Objective target, long now, bool offer = false, bool adjust = false)
+    private TravelState MoveQuestGround(Objective target, long now, bool offer = false, bool adjust = false, bool walkIn = false)
     {
         const string situation = "同区地面路线受阻";
         var scope = RecoveryKey;
+        if (walkIn && Vector3.DistanceSquared(position, target.Position) <= 1.25f * 1.25f &&
+            !LandingGeometry.ClearAim(position, target.Position)) adjust = true;
         var relay = nav.GroundRelay;
         if (relay is { } active && (adjust || !active.Plan.Matches(scope, target) ||
             ride.Flying || ride.InWater || ride.Transition || zone != target.Territory))
@@ -22,6 +24,7 @@ public sealed partial class Plugin
 
         var state = relay is { } step
             ? nav.Move(position, step.Position, 1f, now)
+            : walkIn && !adjust ? nav.Move(position, target.Position, 1.25f, now)
             : nav.Move(position, target, now, adjust, offer ? WayNavigation.StandSite.Issuer : WayNavigation.StandSite.TaskActor);
 
         if (relay is { } current)

@@ -69,8 +69,12 @@ public sealed partial class Plugin
                         ImGui.TextDisabled("本轮结束时的未完成项");
                         foreach (var (id, text) in report.Remaining)
                         {
-                            if (ImGui.Selectable($"{text}###result{id}")) view.Details.Push(id);
+                            if (ImGui.Selectable($"{text}###result{id}", false, ImGuiSelectableFlags.None, BlacklistRowSize()))
+                                view.Details.Push(id);
                             if (ImGui.IsItemHovered()) ImGui.SetTooltip(text);
+                            ImGui.PushID((int)id);
+                            try { BlacklistButton(id); }
+                            finally { ImGui.PopID(); }
                         }
                         return;
                     }
@@ -176,6 +180,9 @@ public sealed partial class Plugin
         {
             if (!visible) return;
             ImGui.TextWrapped($"{item.Name}  #{item.Id}");
+            BlacklistButton(item.Id, false);
+            var listed = IsBlacklisted(item.Id);
+            if (listed) ImGui.TextWrapped(BlacklistHint);
             ImGui.TextWrapped($"{ExpansionName(item.Expansion)} · {item.Category}\n{Region(item.Territory)} · {item.IssuerName}");
             if (item.Reason.Length != 0) ImGui.TextWrapped(item.Reason);
             if (item.JobDetail.Length != 0 && (item.JobDetail.Length < 64 || ImGui.TreeNode("职业与等级")))
@@ -184,19 +191,25 @@ public sealed partial class Plugin
                 if (item.JobDetail.Length >= 64) ImGui.TreePop();
             }
             if (!Executing && hintUntil > Environment.TickCount64) ImGui.TextWrapped(hint);
-            if (item.WeaponTask && options.SkipWeaponQuests)
+            if (!listed && item.WeaponTask && options.SkipWeaponQuests)
                 ImGui.TextWrapped("自动执行已跳过发光武器任务，仍可查看路线。");
             var path = catalog.Plan(item.Id, false, true);
             var step = path.Next;
-            if (step != null && !item.Completed)
+            if (step != null && !item.Completed && !listed && !IsBlacklisted(step.Id))
             {
                 ImGui.Separator();
                 ImGui.TextWrapped($"下一步 · {path.Reason}（{Region(step.Territory)}）");
-                if (step.Id != item.Id && ImGui.Button("查看前置任务")) view.Details.Push(step.Id);
+                if (step.Id != item.Id)
+                {
+                    if (ImGui.Button("查看前置任务")) view.Details.Push(step.Id);
+                    ImGui.PushID((int)step.Id);
+                    try { BlacklistButton(step.Id); }
+                    finally { ImGui.PopID(); }
+                }
                 var maySwitch = step.Status == QuestStatus.SwitchJob;
                 var blocked = !options.CrossZones && !step.Accepted && step.Territory != catalogArea;
                 if (blocked) ImGui.TextWrapped("前往接取地需先开启自动换区。");
-                ImGui.BeginDisabled(Executing || blocked);
+                ImGui.BeginDisabled(Executing || blocked || IsBlacklisted(step.Id));
                 try
                 {
                     var guide = step.Accepted ? "仅带路到当前目标" : step.Id == item.Id ? "仅前往发放人" : "前往最早可接取的前置任务";
@@ -224,7 +237,7 @@ public sealed partial class Plugin
                 }
                 finally { ImGui.EndDisabled(); }
             }
-            else if (!item.Completed) ImGui.TextWrapped(path.Reason);
+            else if (!listed && !item.Completed) ImGui.TextWrapped(path.Reason);
             ImGui.Separator();
             if (path.Rows.Count <= 1) { ImGui.TextDisabled("没有列出的前置任务。"); return; }
             ImGui.TextWrapped($"前置任务 · {path.Rows.Count - 1} 项记录。点名称查看详情。");
@@ -240,11 +253,15 @@ public sealed partial class Plugin
                         ImGui.PushStyleColor(ImGuiCol.Text, row.Satisfied ? Teal : row.Id == step?.Id ? Gold : Violet);
                         try
                         {
-                            if (ImGui.Selectable($"{prefix}{row.Name}###branch{i}") && catalog.Find(row.Id) != null &&
-                                !view.Details.Contains(row.Id)) view.Details.Push(row.Id);
+                            if (ImGui.Selectable($"{prefix}{row.Name}###branch{i}", false, ImGuiSelectableFlags.None,
+                                BlacklistRowSize()) && catalog.Find(row.Id) != null && !view.Details.Contains(row.Id))
+                                view.Details.Push(row.Id);
                         }
                         finally { ImGui.PopStyleColor(); }
                         if (ImGui.IsItemHovered()) ImGui.SetTooltip($"#{row.Id} {row.Name}\n{row.Detail}");
+                        ImGui.PushID($"##branch{i}-{row.Id}");
+                        try { BlacklistButton(row.Id); }
+                        finally { ImGui.PopID(); }
                         ImGui.TextColored(Quiet, row.Detail);
                         if (ImGui.IsItemHovered()) ImGui.SetTooltip(row.Detail);
                     }

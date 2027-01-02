@@ -58,6 +58,19 @@ internal sealed partial class MapSweep(ulong owner, ushort area)
         handled.Remove(id);
         attempted.Remove(id);
     }
+    // Registered retries can outlive the filtered catalog, including after
+    // a territory change. Keep only positively completed rounds in the tally.
+    internal void Exclude(uint id)
+    {
+        registered.Remove(id);
+        confirmed.Remove(id);
+        retries.Remove(id);
+        attempted.Remove(id);
+        if (failed.Remove(id)) handled.Remove(id);
+        shelved.Remove(id);
+        skipped.Remove(id);
+        reviewed.Remove(id);
+    }
     private readonly Dictionary<uint, (int Count, long Until, byte Stage)> retries = [];
     internal int Completed => handled.Count - failed.Count;
     internal int Deferred => failed.Count;
@@ -164,6 +177,7 @@ internal sealed class OfferSession(CatalogQuest entry, Objective issuer, long no
     internal bool UseRowEvent { get; init; }
     internal bool Selected { get; private set; }
     internal bool Yielded { get; private set; }
+    internal bool TalkStalled { get; set; }
     internal string Reason { get; private set; } = "等待发放人响应";
     internal string Window { get; private set; } = "无";
     internal string Menu { get; private set; } = "";

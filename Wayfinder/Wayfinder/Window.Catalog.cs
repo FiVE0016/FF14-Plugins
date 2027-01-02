@@ -31,11 +31,12 @@ public sealed partial class Plugin
             reportedArea = 0;
             allView.Reset();
             mapView.Reset();
+            blacklistView?.Reset();
         }
         if (catalogArea != area) { catalogArea = area; mapView.Reset(); reportedArea = 0; }
         // Publish one read-only diagnostic snapshot after login or a hot reload.
         // Further scans are demand-driven by a visible catalogue or an active plan.
-        var visible = MapActive || open && page is View.All or View.Map ||
+        var visible = MapActive || open && page is View.All or View.Map or View.Blacklist ||
             options.Diagnostics && (!catalog.Ready || reportedCatalogVersion < 0);
         var field = !dialog.InEvent && !gui.GameUiHidden && !InMovie;
         catalog.Update(data, identity, id, area, now, visible, field, dialog.Unlocks);
@@ -329,7 +330,7 @@ public sealed partial class Plugin
         var sortChoice = CatalogChoice("##order", sortById, "按等级", "按任务编号", 7.8f * em);
         if (scrollChoice != scroll || sortChoice != sortById)
         {
-            // Only view preferences may change during an active journey.
+            // Display preferences must not interrupt the active journey.
             var fresh = options.Copy();
             if (local) { fresh.MapScroll = scrollChoice; fresh.MapSortById = sortChoice; }
             else { fresh.AllScroll = scrollChoice; fresh.AllSortById = sortChoice; }
@@ -476,7 +477,8 @@ public sealed partial class Plugin
                 if (view.Chains.TryGetValue(item.Id, out var chain))
                 {
                     var expanded = view.Expanded.Contains(item.Id);
-                    if (ImGui.Selectable($"{(expanded ? "− 收起" : "+ 展开")} {chain.Children.Length} 项后续 · #{item.Id} · {subtitle}###fold", false))
+                    if (ImGui.Selectable($"{(expanded ? "− 收起" : "+ 展开")} {chain.Children.Length} 项后续 · #{item.Id} · {subtitle}###fold",
+                        false, ImGuiSelectableFlags.None, BlacklistRowSize()))
                     {
                         if (!view.Expanded.Remove(item.Id)) view.Expanded.Add(item.Id);
                         view.Dirty = true;
@@ -484,10 +486,12 @@ public sealed partial class Plugin
                     if (ImGui.IsItemHovered()) ImGui.SetTooltip("点击展开或收起受阻的后续任务。点击上方任务名查看详情。");
                 }
                 else if (ImGui.Selectable(service ? $"现场标记 · {Region(item.Territory)} · 查看入口###detail" :
-                    $"详情 · #{item.Id}  ·  {subtitle}  ·  {item.Category}###detail", false))
+                    $"详情 · #{item.Id}  ·  {subtitle}  ·  {item.Category}###detail", false,
+                    ImGuiSelectableFlags.None, service ? Vector2.Zero : BlacklistRowSize()))
                     view.Details.Push(item.Id);
             }
             finally { ImGui.PopStyleColor(); }
+            if (!service) BlacklistButton(item.Id);
             // One integral line pitch keeps the clipper and the last page
             // aligned even when the font or item spacing uses fractional pixels.
             var gap = ImGui.GetStyle().ItemSpacing.Y;
@@ -503,7 +507,8 @@ public sealed partial class Plugin
     private void MapButton(float em, float width)
     {
         ImGui.BeginDisabled(catalog?.Ready != true || catalogArea == 0 || catalogOwner == 0 ||
-            !catalog.Rows.Any(q => q.Territory == catalogArea && !q.Completed && q.Status != QuestStatus.Unobtainable) &&
+            !catalog.Rows.Any(q => q.Territory == catalogArea && !q.Completed &&
+                q.Status != QuestStatus.Unobtainable && !IsBlacklisted(q.Id)) &&
             (!options.AutoUnlockDuties || catalog.DutyOffers.Length == 0));
         try
         {
@@ -511,6 +516,6 @@ public sealed partial class Plugin
         }
         finally { ImGui.EndDisabled(); }
         if (ImGui.IsItemHovered())
-            WrappedTip("先处理已接，再处理现场确认的任务与副本解锁入口，最后前往预计可接的发放人。开启「自动处理副本解锁菜单」后才会自动与解锁对象交互。按设置切职业和追溯外地前置。忽略浏览筛选，按本地图接取地统计。结果见「统计」。");
+            WrappedTip("跳过黑名单任务。先处理已接，再处理现场确认的任务与副本解锁入口，最后前往预计可接的发放人。开启「自动处理副本解锁菜单」后才会自动与解锁对象交互。按设置切职业和追溯外地前置。忽略浏览筛选，按本地图接取地统计。结果见「统计」。");
     }
 }

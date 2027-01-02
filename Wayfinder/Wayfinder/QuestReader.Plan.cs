@@ -3,7 +3,8 @@ using Lumina.Excel.Sheets;
 namespace Wayfinder;
 
 internal sealed record QuestPlanRow(int Depth, uint Id, string Name, string Detail, bool Satisfied, bool Optional);
-internal sealed record QuestPlan(IReadOnlyList<QuestPlanRow> Rows, CatalogQuest? Next, string Reason);
+internal sealed record QuestPlan(IReadOnlyList<QuestPlanRow> Rows, CatalogQuest? Next, string Reason,
+    bool BlockedByBlacklist = false);
 
 internal sealed unsafe partial class QuestCatalog
 {
@@ -43,7 +44,7 @@ internal sealed unsafe partial class QuestCatalog
         if (lastPlan != null && planKey == (target, skipWeapons, allowJobSwitch)) return lastPlan;
         planKey = (target, skipWeapons, allowJobSwitch);
         return lastPlan = BuildPlan(entries, planIndex, publishedDone, publishedActive, series,
-            target, skipWeapons, allowJobSwitch);
+            target, skipWeapons, allowJobSwitch, blacklist);
     }
 
     // A map sweep can query many targets with the same prerequisites.
@@ -59,7 +60,7 @@ internal sealed unsafe partial class QuestCatalog
         }
         if (nextSteps.TryGetValue(target, out var cached)) return cached.Next;
         return Trace(entries, planIndex, publishedDone, publishedActive, series,
-            target, skipWeapons, allowJobSwitch, nextSteps).Next;
+            target, skipWeapons, allowJobSwitch, nextSteps, blacklist).Next;
     }
 
     // A stage requirement belongs to an edge. The same quest may also be
@@ -76,16 +77,17 @@ internal sealed unsafe partial class QuestCatalog
         internal Choice Result;
     }
 
-    private readonly record struct Choice(CatalogQuest? Next, string Reason, bool Impossible = false, int Distance = 0);
+    private readonly record struct Choice(CatalogQuest? Next, string Reason, bool Impossible = false, int Distance = 0,
+        bool BlockedByBlacklist = false);
 
     internal static QuestPlan BuildPlan(Dictionary<uint, Entry> source, Dictionary<uint, CatalogQuest> snapshot,
         HashSet<uint> finished, Dictionary<uint, byte> journal, QuestSeries? chapters,
-        uint target, bool skipWeapons = false, bool allowJobSwitch = false) =>
-        Trace(source, snapshot, finished, journal, chapters, target, skipWeapons, allowJobSwitch, null);
+        uint target, bool skipWeapons = false, bool allowJobSwitch = false, IReadOnlySet<uint>? blacklist = null) =>
+        Trace(source, snapshot, finished, journal, chapters, target, skipWeapons, allowJobSwitch, null, blacklist);
 
     private static QuestPlan Trace(Dictionary<uint, Entry> source, Dictionary<uint, CatalogQuest> snapshot,
         HashSet<uint> finished, Dictionary<uint, byte> journal, QuestSeries? chapters, uint target,
-        bool skipWeapons, bool allowJobSwitch, Dictionary<uint, Choice>? cache)
+        bool skipWeapons, bool allowJobSwitch, Dictionary<uint, Choice>? cache, IReadOnlySet<uint>? blacklist)
     {
         var rows = cache == null ? new List<QuestPlanRow>() : null;
         var root = new Step(target, 0);
@@ -124,6 +126,7 @@ internal sealed unsafe partial class QuestCatalog
                         (node.Satisfied ? "（已满足）" : "");
                 if (!node.Satisfied && visiting.Contains(id)) state = "前置关系循环，待核实";
                 else if (!node.Satisfied && resolved.ContainsKey(id)) state += " · 前置见上文";
+                if (blacklist?.Contains(id) == true) state += " · 已加入黑名单";
                 rows.Add(new(node.Depth, id, name, $"{relation} · {state}", node.Satisfied, node.Optional));
             }
             if (frame.Overview) continue;
@@ -133,9 +136,16 @@ internal sealed unsafe partial class QuestCatalog
                 continue;
             }
             if (resolved.TryGetValue(id, out node.Result)) continue;
+            // A satisfied stage still counts. Otherwise only the details
+            // view needs to expand a blocked branch for inspection.
+            if (rows == null && blacklist?.Contains(id) == true)
+            {
+                node.Result = resolved[id] = Blocked(name);
+                continue;
+            }
             if (item == null || !source.TryGetValue(id, out var entry) || !visiting.Add(id))
             {
-                node.Result = new(null, $"「{name}」{state}", true);
+                node.Result = blacklist?.Contains(id) == true ? Blocked(name) : new(null, $"「{name}」{state}", true);
                 continue;
             }
 
@@ -163,10 +173,13 @@ internal sealed unsafe partial class QuestCatalog
                 stack.Push((child, false, terminal || child.Optional && (child.Extra ? chosenExtra : chosen)));
             }
         }
-        return new(rows ?? [], root.Result.Next, root.Result.Reason);
+        return new(rows ?? [], root.Result.Next, root.Result.Reason, root.Result.BlockedByBlacklist);
+
+        static Choice Blocked(string name) => new(null, $"「{name}」已加入任务黑名单", true, BlockedByBlacklist: true);
 
         Choice Resolve(Step node, CatalogQuest item)
         {
+            if (blacklist?.Contains(item.Id) == true) return Blocked(item.Name);
             if (item.Status == QuestStatus.Unobtainable || skipWeapons && item.WeaponTask)
                 return new(null, $"「{item.Name}」" + (skipWeapons && item.WeaponTask ? "已设置跳过武器任务" : DescribeStatus(item)), true);
             if (item.Accepted != journal.ContainsKey(item.Id)) return new(null, $"等待核对「{item.Name}」的任务日志");
@@ -186,6 +199,10 @@ internal sealed unsafe partial class QuestCatalog
             // An under-level crafter can still finish a lower-level
             // prerequisite. Never treat that as permission to take the target.
             var levelGate = item.Status == QuestStatus.Level && pending.Any(c => c.Extra);
+            foreach (var candidate in pending)
+                if (candidate.Result.BlockedByBlacklist && (!candidate.Optional ||
+                    !pending.Any(c => c.Optional && c.Extra == candidate.Extra && !c.Result.Impossible)))
+                    return candidate.Result;
             if (item.Status != QuestStatus.Prerequisite && !levelGate)
                 return new(null, $"「{item.Name}」{DescribeStatus(item)}");
 

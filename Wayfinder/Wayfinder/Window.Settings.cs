@@ -46,7 +46,7 @@ public sealed partial class Plugin
         if (readingSpeedDraft is not { } speed) return;
         readingSpeedDraft = null;
         if (speed == options.ReadingSpeed) return;
-        // This is the one setting that may also be edited during an active quest.
+        // Preserve changes made during an active quest, including blacklist edits.
         var updated = options.Copy();
         updated.ReadingSpeed = speed;
         Persist(updated);

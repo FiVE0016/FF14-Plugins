@@ -20,7 +20,8 @@ internal sealed record EmoteOrder(ushort Id, string Name, EmoteAim Aim, uint Lev
 // the listener's BNpcBase, not the name macro or the event item to be looted.
 internal readonly record struct HuntDrop(uint Marker, int Slot, uint Enemy, uint Item);
 internal readonly record struct SearchTarget(uint Actor, int Slot, GoalKind Kind, Vector3? Placement, bool Named,
-    uint Enemy = 0, Vector3 Spawn = default, BattleArea? AfterBattle = null);
+    uint Enemy = 0, Vector3 Spawn = default, BattleArea? AfterBattle = null, bool PlacementOnly = false,
+    byte SearchGate = 0, byte SearchTotal = 0, byte SearchMask = 0);
 // A wide map marker is only a hint. Retain the actual trigger and the enemy
 // placements so a same-ID roaming creature cannot take over a rescue.
 internal sealed record BattleArea(uint Trigger, Vector3 Center, float Radius,

@@ -18,38 +18,115 @@ internal sealed partial class RouteSession
     private Vector3 hintStart;
     private Vector3? Hint => hintIndex<hints.Length ? hints[hintIndex] : null;
 
-    private void PrepareAir(IRisk risk,long now)
+    private Vector3 airSample;
+    private long airSampleAt = -1;
+    private float cruiseSpeed, searchMs;
+    private bool bypassHints;
+
+    // Short legs may contain many small turns. Count travel time, not points.
+    // Keep a little spare time for a second search if the hint is obstructed.
+    private void MeasureSearch(long elapsed) =>
+        searchMs = Math.Max(searchMs*.7f,Math.Clamp(elapsed,0,1600));
+
+    private float AirLookahead(Vector3 here,long now)
+    {
+        float nominal = Mode==TravelMode.Flight ? 20 : 8;
+        if (cruiseSpeed==0) cruiseSpeed=nominal;
+        long elapsed=now-airSampleAt;
+        if (airSampleAt<0 || elapsed>=100)
+        {
+            if (airSampleAt>=0 && elapsed<=400)
+            {
+                float rate=Vector3.Distance(airSample,here)*1000/elapsed;
+                if (rate>=nominal*.35f && rate<=nominal*1.6f)
+                    cruiseSpeed=cruiseSpeed*.75f+rate*.25f;
+            }
+            airSample=here;
+            airSampleAt=now;
+        }
+        // Remain inside the existing 4.5 s freshness limit at cruising speed.
+        return Math.Max(cruiseSpeed,nominal*.8f)*(2.25f+searchMs*.00085f);
+    }
+
+    private void PrepareAir(Vector3 here,IRisk risk,long now)
     {
         if (fixedPath || preview || terrain is not Terrain ||
-            Mode==TravelMode.Flight && !Airborne || Path.Count-index>6 ||
-            Vector3.Distance(Path[^1],Goal)<=tolerance) return;
+            Mode==TravelMode.Flight && !Airborne || Vector3.Distance(Path[^1],Goal)<=tolerance) return;
         if (ahead==null || now-aheadAt>4500)
         {
+            var budget=AirLookahead(here,now);
+            var from=here;
+            for(int i=index;i<Path.Count;i++)
+            {
+                budget-=Vector3.Distance(from,Path[i]);
+                if (budget<0) return;
+                from=Path[i];
+            }
             predictedFrom=Path[^1];
             futureHint=hintIndex;
             if (Hint is { } turn && Vector3.DistanceSquared(predictedFrom,turn)<=1.25f*1.25f)
                 futureHint++;
-            bool via=futureHint<hints.Length;
+            Prepare(futureHint<hints.Length);
+        }
+        if (prepared) return;
+        var start=Stopwatch.GetTimestamp();
+        for (int i=0;i<96;i++)
+        {
+            if (ahead!.Advance(1))
+            {
+                MeasureSearch(now-aheadAt);
+                // Do not repeat a failed detour search at the handover. While
+                // still flying the checked segment try the original goal instead.
+                if (!bypassHints && futureHint<hints.Length && !ahead.Reached && ahead.Path.Count==0)
+                    Prepare(false);
+                else prepared=true;
+                break;
+            }
+            if (Stopwatch.GetElapsedTime(start).TotalMilliseconds>=.8) break;
+        }
+
+        void Prepare(bool via)
+        {
+            bypassHints=!via && futureHint<hints.Length;
             ahead=new(predictedFrom,via?hints[futureHint]:Goal,Mode,via?1f:tolerance,
                 terrain,Cost(risk,now),flightArrival:(Goal,tolerance));
             aheadRisk=risk;
             aheadAt=now;
             prepared=false;
         }
-        if (prepared) return;
-        var start=Stopwatch.GetTimestamp();
-        for (int i=0;i<96;i++)
-        {
-            if (ahead.Advance(1)) { prepared=true; break; }
-            if (Stopwatch.GetElapsedTime(start).TotalMilliseconds>=.8) break;
-        }
     }
 
     // A search in progress can be continued at the turn, subject to the
     // same checks as a completed plan. Never steer from a predicted pose.
-    private Planner? NextAir(Vector3 here,long now,bool revalidate) =>
-        ahead!=null && !revalidate && futureHint==hintIndex && now-aheadAt<=4500 &&
-        Vector3.DistanceSquared(here,predictedFrom)<=1.35f*1.35f ? ahead : null;
+    private Planner? NextAir(Vector3 here,long now,bool revalidate)
+    {
+        if (ahead==null || revalidate || futureHint!=hintIndex || now-aheadAt>4500 ||
+            Vector3.DistanceSquared(here,predictedFrom)>1.35f*1.35f) return null;
+        if (bypassHints)
+        {
+            DropHints();
+            Observe("绕行建议未通过，接续原目标的预备航段");
+        }
+        return ahead;
+    }
+
+    // A vertical step can begin in the next plan. Start climbing on the
+    // last outgoing edge only when the real actor can reach the upper point
+    // directly. Never round a required corner, descend early or leave a dive.
+    private bool CanStartClimb(Vector3 here,IRisk risk,long now)
+    {
+        if (Mode!=TravelMode.Flight || !Airborne || fixedPath || preview || terrain is not Terrain world ||
+            planner!=null || index!=Path.Count-1 || !prepared || ahead==null || ahead.Path.Count==0 ||
+            bypassHints || now-aheadAt>4500 || predictedFrom!=Path[index]) return false;
+        var rise=ahead.Path[0]-predictedFrom;
+        if (rise.Y<1.5f || (rise with {Y=0}).LengthSquared()>.25f) return false;
+        var aim=ahead.Path[0];
+        var slope=aim-here;
+        if (slope.Y<=0 || slope.LengthSquared()>7.8f*7.8f ||
+            (slope with {Y=0}).LengthSquared()<Math.Max(4,slope.Y*slope.Y*.25f)) return false;
+        return risk.Cost(here,aim)<=.001f && planningCost.Cost(here,aim)<=.001f &&
+            world.Clear(here,aim,Mode) && world.FlightTurnCost(here,aim,Goal,tolerance)<=.001f;
+    }
 
     private bool VerifyAirJoin(Vector3 here,ref IReadOnlyList<Vector3> path,IRisk earlier,IRisk risk)
     {
@@ -129,6 +206,12 @@ internal sealed partial class RouteSession
             Vector3.DistanceSquared(here,target)>tolerance*tolerance;
         if (!obsolete && changedAt!=0 && (now-changedAt<350 ||
             Vector3.DistanceSquared(here,changedFrom)<.25f && Aim.HasValue)) return false;
+        UpdateGoal(here,target,risk,now);
+        return true;
+    }
+
+    private void UpdateGoal(Vector3 here, Vector3 target, IRisk risk, long now)
+    {
         DropHints();
         triedHints=false;
         Goal = target;
@@ -140,6 +223,5 @@ internal sealed partial class RouteSession
         localOnly = false;
         Plan(here,risk,now,"目标移动，更新路线");
         Observe("同一行程更新终点");
-        return true;
     }
 }
