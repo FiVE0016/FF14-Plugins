@@ -79,6 +79,23 @@ internal sealed class DutyUnlockCatalog
 internal sealed class DutyUnlockRun
 {
     internal readonly record struct Key(ulong Player, uint Area, ulong Actor, uint Base, uint Event);
+    // A live OpenContent selection, never an ordinary quest ID. A receipt
+    // can arrive before the scene ends, so its lifetime differs from Pending.
+    internal readonly record struct Movie(Key Owner, uint Instance, long At)
+    {
+        internal bool Valid => Owner.Player != 0 && Owner.Area != 0 &&
+            Owner.Actor is not (0 or 0xE0000000 or ulong.MaxValue) && Owner.Base != 0 &&
+            Owner.Event >> 16 == 11 && Instance != 0;
+        internal bool Matches(uint first, uint second) => Valid &&
+            (first == 0 || first == Owner.Event) && (second == 0 || second == Owner.Event);
+    }
+
+    internal Movie Story { get; private set; }
+    internal void Submitted()
+    {
+        if (Pending.Instance != 0) Story = new(Owner, Pending.Instance, submitted);
+    }
+    internal void EndStory() => Story = default;
     internal Key Owner { get; private set; }
     internal DutyOption Pending { get; private set; }
     internal bool Active => Owner != default;
@@ -90,6 +107,7 @@ internal sealed class DutyUnlockRun
 
     internal void Reset()
     {
+        EndStory();
         Owner = default;
         Pending = default;
         candidate = null;
@@ -115,6 +133,7 @@ internal sealed class DutyUnlockRun
     {
         if (key == default || duty.Instance == 0 || Pending != default || Active && key != Owner ||
             !attempted.Add(duty.Instance)) return false;
+        EndStory();
         Owner = key;
         Pending = duty;
         More = more;
@@ -134,8 +153,16 @@ internal sealed class DutyUnlockRun
         return true;
     }
 
-    internal bool Expired(long now) => Active &&
-        (Pending != default ? now - submitted > 180000 : now - acknowledged > 20000);
+    // Reading the remainder of a scene is not time spent waiting to
+    // re-interact. The receipt itself keeps a separate, bounded deadline.
+    internal bool Expired(long now, bool inConversation = false)
+    {
+        if (!Active) return false;
+        if (Pending != default) return now - submitted > 180000;
+        if (!More) return !inConversation && now - acknowledged > 20000;
+        if (inConversation) left = 0;
+        return left != 0 && now - left > 20000;
+    }
 
     internal bool Reopen(bool inEvent, long now)
     {
@@ -144,6 +171,7 @@ internal sealed class DutyUnlockRun
         if (left == 0) left = now;
         if (now - left < 950 || Expired(now)) return false;
         More = false;
+        EndStory();
         return true;
     }
 }

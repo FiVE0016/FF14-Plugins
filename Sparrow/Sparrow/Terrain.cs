@@ -113,13 +113,30 @@ internal sealed partial class Terrain(IProbe scene) : ITerrain
         return false;
     }
 
+    internal const float EntryStride=.72f;
+    internal const int AdditionalStrides=3;
+
     // Check the approach, the vertical clearance above the surface and a
     // body-wide receiving lane. A higher drop needs more clear water ahead.
     internal bool EntryLane(Vector3 lip,Vector3 first,Vector3 dir,ShoreAudit audit,out Vector3 aim)
     {
         aim=default;
         float drop=Math.Max(0,lip.Y-first.Y-.60f);
-        float run=.72f+MathF.Sqrt(drop)*.98f;
+        float run=EntryStride+MathF.Sqrt(drop)*.98f;
+        // A submerged bank can sit between the two water sheets. The lower
+        // pairing ray alone then sees a plausible swim level under solid ground.
+        // Move the receiving pad only; the entire longer lane is checked below.
+        for(int extra=0;;extra++)
+        {
+            var pad=first+dir*run;
+            if(!SwimPlane(pad,out var swim) || Math.Abs(swim.Y-first.Y)>.12f ||
+               !scene.Support(swim+Up*.48f,.61f,out var hit,out var wet) || hit is not {} floor)
+            { audit.Reject("入水点水深未核实",pad);return false; }
+            if(wet && Math.Abs(floor.Y-swim.Y)<.085f) break;
+            if(wet || extra==AdditionalStrides || floor.Y<=swim.Y)
+            { audit.Reject("入水点仍在浅滩",pad);return false; }
+            run+=EntryStride;
+        }
         var reach=first+dir*run;
         var side=Vector3.Cross(dir,Up)*.26f;
         if(!TryStep(lip,reach with {Y=lip.Y},TravelMode.Dive,out _))

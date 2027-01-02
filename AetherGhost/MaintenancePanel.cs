@@ -21,6 +21,7 @@ internal static partial class MaintenancePanel
     private static string? marketHoverError, marketSplitError;
     private static string? gearsetSaveError;
     private static string? bossFollowSaveError;
+    private static string? bossDutyMovementSaveError;
     private static string? pveAutoAttackSaveError;
     private static string? allianceHealingSaveError, allianceCleanseSaveError, allianceRaiseSaveError;
     private static string? allianceExtraHealsSaveError, allianceHealToFullSaveError;
@@ -55,6 +56,10 @@ internal static partial class MaintenancePanel
                 "登录后让 BossMod 跟随自己", static c => c.BossFollowSelfOnLogin,
                 static (c, value) => c.BossFollowSelfOnLogin = value, ref bossFollowSaveError);
             if (bossSwitch?.Switching != true) PluginNotice.Draw(pi, PluginNeed.Boss, "登录后跟随自己");
+            DrawCombatOption(targetPriority?.Preferences, targetPriority?.DutyMovementStatus, ToolboxHelp.BossDutyMovement,
+                "进本时开启 BMR 自动移动", static c => c.BossMovementOnDutyEntry,
+                static (c, value) => c.BossMovementOnDutyEntry = value, ref bossDutyMovementSaveError);
+            if (bossSwitch?.Switching != true) PluginNotice.Draw(pi, PluginNeed.Reborn, "进本时开启 BMR 自动移动");
             DrawCombatOption(areaPosition?.Preferences, areaPosition?.RangeStatus, ToolboxHelp.MaintainCombatRange,
                 "按下一招协调射程与身位", static c => c.MaintainCombatRange,
                 static (c, value) => c.MaintainCombatRange = value, ref combatRangeSaveError);

@@ -19,6 +19,7 @@ internal sealed record InspectedWindow(uint Id, string Name, string Title, strin
     };
 
     public bool Matches(string query) => string.IsNullOrWhiteSpace(query) ||
+        (Owner == "BossMod Reborn" && "BMR".Contains(query, StringComparison.OrdinalIgnoreCase)) ||
         Title.Contains(query, StringComparison.OrdinalIgnoreCase) || Owner.Contains(query, StringComparison.OrdinalIgnoreCase)
         || Name.Contains(query, StringComparison.OrdinalIgnoreCase) || Reason.Contains(query, StringComparison.OrdinalIgnoreCase);
 }

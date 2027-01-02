@@ -95,7 +95,7 @@ internal sealed partial class QuickWorldVisit
         if (residence == null) departure = new(requested);
         deadline = requested + (type is Trip.Inn or Trip.Company or Trip.House ? 900_000 : 90_000);
         if (type == Trip.House) { Stage("正在核对住宅地址和出发位置。"); return; }
-        Stage(type == Trip.Company ? "正在核对军团目的地与路线。" : type == Trip.Crystal ? "正在复核水晶报价和组队状态。" : "正在核对旅馆与路线。");
+        Stage(type == Trip.Company ? "正在核对军团目的地与路线。" : type == Trip.Crystal ? "正在复核水晶和传送报价。" : "正在核对旅馆与路线。");
     }
 
     internal DepartureStep PrepareFlag(DepartureSweep sweep, long now) => menu.Prepare(sweep, 0, false, now);
@@ -206,7 +206,6 @@ internal sealed partial class QuickWorldVisit
             { End($"未到达{destinationRoom.Name}前台，已停止，未重复发起跨区行程。"); return; }
             route = null;
             provider = null;
-            mayTeleport = false;
             BeginDesk(now);
             return;
         }
@@ -220,7 +219,6 @@ internal sealed partial class QuickWorldVisit
 
         if (journey == Trip.Crystal)
         {
-            if (crystals.InParty) { End("组队中不会发起可能向队友发送邀请的大水晶传送。"); return; }
             if (chosenCrystal == null)
             {
                 var rows = crystals.ReadList(true);
@@ -302,7 +300,7 @@ internal sealed partial class QuickWorldVisit
         options["UseWarps"] = !local;
         options["UseAethernet"] = true;
         options["LandAndDismount"] = true;
-        mayTeleport = FlagRoute.ConfigureTeleport(options, crystals.InParty);
+        var mayTeleport = FlagRoute.ConfigureTeleport(options, nativeTeleport.Origin != 0);
         provider = mtr;
 #if JOURNAL
         JourneyJournal.Note("请求 MTR 目的地路线", $"允许传送 {mayTeleport}");

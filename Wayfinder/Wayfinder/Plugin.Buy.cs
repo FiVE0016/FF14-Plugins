@@ -179,6 +179,11 @@ public sealed partial class Plugin
             {
                 var state = nav.Pathfinder.Poll();
                 if (QueuedForWorld()) { p.VisitDeadline = now + 90000; p.Settle = 0; return; }
+                if (nav.Pathfinder.Active && current != dest && !CanDelegateWorldVisit)
+                {
+                    nav.Pathfinder.Stop();
+                    state = PathfinderResult.Interrupted;
+                }
                 if (state is PathfinderResult.Running or PathfinderResult.Busy && now < p.VisitDeadline) return;
                 if (nav.Pathfinder.Active) nav.Pathfinder.Stop();
             }
@@ -212,14 +217,15 @@ public sealed partial class Plugin
         }
         // Keep a started crystal route, including the last few steps. Only a
         // failed native attempt or unavailable SPARROW can delegate the visit.
-        if (!p.WorldBackup && (p.CrystalVisit || !CurrentFares.Tickets || !nav.CanUsePathfinder(now, false)))
+        if (!p.WorldBackup && (p.CrystalVisit || !CurrentFares.Tickets || !CanDelegateWorldVisit ||
+            !nav.CanUsePathfinder(now, false)))
         {
             p.CrystalVisit = true;
             VisitByCrystal(p, dest, now);
             return;
         }
         if (!ReadyAfterStop(now) || nav.Running || !nav.FreeForInteraction(now) || crystals.ConfirmPending) return;
-        if (!CurrentFares.Tickets || p.WorldSubmitted || !nav.Pathfinder.Ready)
+        if (!CurrentFares.Tickets || p.WorldSubmitted || !CanDelegateWorldVisit || !nav.Pathfinder.Ready)
         { VisitFailed(p, dest, now); return; }
         var result = nav.Pathfinder.GoToWorld(dest);
         if (result == PathfinderResult.Busy) return;
@@ -297,7 +303,7 @@ public sealed partial class Plugin
     {
         if (ProcurementPolicy.AllowVisitBackup(p.CrystalVisit, CurrentFares.Tickets,
                 p.TriedWorldPathfinder, p.WorldSubmitted, QueuedForWorld(), UnsettledTravel || crystals.ConfirmPending) &&
-            VisitAllowed && EligibleWorld(p.Home, dest) && nav.Pathfinder.Ready)
+            VisitAllowed && CanDelegateWorldVisit && EligibleWorld(p.Home, dest) && nav.Pathfinder.Ready)
         {
             ResetVisit(p);
             ResetInputs();

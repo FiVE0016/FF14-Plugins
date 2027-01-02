@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using LocalToolkit.Styling;
 
 namespace LocalToolkit;
 
@@ -68,7 +69,7 @@ internal static class InputSettingsPage
     {
         var d = ImGui.GetWindowDrawList();
         var unit = size / 24;
-        var stroke = Math.Max(1f, unit * 1.65f);
+        var stroke = SuiteUi.IconStroke(ImGui.GetFontSize());
         Vector2 P(float x, float y) => center + new Vector2(x, y) * unit;
         d.AddRect(P(-11, -8), P(11, 8), color, unit * 2, ImDrawFlags.None, stroke);
         for (var y = -4; y <= 0; y += 4)

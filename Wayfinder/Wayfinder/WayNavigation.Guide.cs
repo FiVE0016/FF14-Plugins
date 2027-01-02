@@ -38,7 +38,7 @@ internal static class NavigationGuide
             NavigationNeed.Riding => "骑着坐骑跨区需要可用的地图出口或个人交通。",
             NavigationNeed.Water => "当前水域需要三维寻路。",
             NavigationNeed.Transfer => "跨区需要可用的地图出口或个人交通。",
-            NavigationNeed.Direct => "可按组队和费用设置使用直达水晶、中转或免费出口。",
+            NavigationNeed.Direct => "可按费用设置使用直达水晶、中转或免费出口。",
             _ => "同图带路需要地面寻路插件。",
         };
         if (sparrowInstalled) return reason + "SPARROW" + CheckLoaded;

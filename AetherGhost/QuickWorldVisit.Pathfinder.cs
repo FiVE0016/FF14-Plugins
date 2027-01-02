@@ -13,6 +13,15 @@ internal sealed partial class QuickWorldVisit
     private Waypoint? pathfinderWaypoint;
     private bool FollowingPathfinder => pathfinder.Active || pathfinderReceipt != PathfinderResult.None;
 
+    // Pathfinder 0.5.5 can leave a local party as part of GoToWorld / a
+    // cross-world GoToPlot. Delegate the approach only and let the native
+    // menu decide whether the player may visit without changing the group.
+    internal static bool NativeWorldMenu(uint destination, uint current, Wayfinder.WorldVisitGroup group) =>
+        destination != 0 && destination != current && group != Wayfinder.WorldVisitGroup.Solo;
+
+    private bool NeedsWorldHub() => target.Id != 0 &&
+        NativeWorldMenu(target.Id, player.CurrentWorld.RowId, Wayfinder.WorldVisitParty.Read(party));
+
     private static unsafe bool WorldQueueBusy()
     {
         var agent = AgentWorldTravel.Instance();
@@ -58,9 +67,8 @@ internal sealed partial class QuickWorldVisit
             flags[ConditionFlag.Casting87] || gui.GameUiHidden || crystals.ConfirmPending || WorldQueueBusy())
         { End("等待当前操作结束再出发。"); return true; }
 
-        // IPC v1 does not accept a per-trip zero-fare or solo-only constraint.
+        // IPC v1 does not accept a per-trip zero-fare constraint.
         var reason = now < pathfinderRetry ? "本次行程失败，改走备用路线" :
-            crystals.InParty ? "组队行程需限制传送" :
             prefs.Current.FlagFare == FlagRoute.FreeOnly ? "本次行程限免费交通" :
             !pathfinder.Ready ? "探路者暂不可用" : null;
         if (reason != null)
@@ -69,6 +77,13 @@ internal sealed partial class QuickWorldVisit
             JourneyJournal.Note("旅行备用选路", reason);
 #endif
             return false;
+        }
+
+        if (area == 0 && NeedsWorldHub())
+        {
+            if (!menu.TryHub(hub.Id, out position) && !menu.TryHubPoint(hub.Id, out position)) return false;
+            area = hub.Territory;
+            waypoint = new(area, position, 5, HubLabel(hub.Id) + "大水晶");
         }
 
         PathfinderResult result;
@@ -127,11 +142,13 @@ internal sealed partial class QuickWorldVisit
             if (result == PathfinderResult.Running)
             {
                 if (now >= deadline && WorldQueueBusy()) { deadline = now + 90_000; return; }
-                if (now < deadline && !crystals.InParty && prefs.Current.FlagFare != FlagRoute.FreeOnly) return;
+                var switchToHub = pathfinderWaypoint == null && NeedsWorldHub();
+                if (now < deadline && !switchToHub && prefs.Current.FlagFare != FlagRoute.FreeOnly) return;
                 pathfinder.Stop();
                 result = PathfinderResult.Failed;
 #if JOURNAL
-                JourneyJournal.Note("已撤回探路者行程", now >= deadline ? "行程超时" : "队伍或费用设置变化");
+                JourneyJournal.Note("已撤回探路者行程", now >= deadline ? "行程超时" :
+                    switchToHub ? "改用原生跨界菜单" : "费用设置变化");
 #endif
             }
 #if JOURNAL

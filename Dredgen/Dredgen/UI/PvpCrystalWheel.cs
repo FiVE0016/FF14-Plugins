@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.System.Input;
 
 namespace LocalToolkit;
 
@@ -37,13 +38,15 @@ internal sealed class PvpCrystalWheel : IDisposable
     private float clickRadius, dragSquared;
     private bool clickSquare;
     private Vector2? pressed;
+    private bool releasePending;
     private (Vector2 Down, Vector2 Up)? clicked;
     private readonly Func<nint>? foreground;
+    private readonly Func<nint, Vector2?> readRelease;
 
     internal bool Active => Volatile.Read(ref detach) != null;
 
     internal PvpCrystalWheel(IDalamudPluginInterface pi, IPluginLog log)
-        : this(() => pi.UiBuilder.WindowHandlePtr, ToClient, () => Environment.TickCount64)
+        : this(() => pi.UiBuilder.WindowHandlePtr, ToClient, () => Environment.TickCount64, ReadLeftRelease)
     {
         this.log = log;
         foreground = GetForegroundWindow;
@@ -64,11 +67,23 @@ internal sealed class PvpCrystalWheel : IDisposable
         }
     }
 
-    private PvpCrystalWheel(Func<nint> window, Func<nint, int, int, Vector2?> project, Func<long> clock)
+    private PvpCrystalWheel(Func<nint> window, Func<nint, int, int, Vector2?> project, Func<long> clock,
+        Func<nint, Vector2?> readRelease)
     {
         this.window = window;
         this.project = project;
         this.clock = clock;
+        this.readRelease = readRelease;
+    }
+
+    private static unsafe Vector2? ReadLeftRelease(nint hwnd)
+    {
+        var game = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance();
+        if (game == null || GetForegroundWindow() != hwnd) return null;
+        ref var input = ref game->CursorInputs;
+        if (!input.IsGameWindowFocused || input.MouseButtonHeldFlags != 0 ||
+            (input.MouseButtonReleasedFlags & MouseButtonFlags.LBUTTON) == 0) return null;
+        return new Vector2(input.PositionX, input.PositionY);
     }
 
     private void Connect(object manager)
@@ -163,6 +178,17 @@ internal sealed class PvpCrystalWheel : IDisposable
             clickSquare = square;
             dragSquared = threshold * threshold;
             if (pressed is { } start && Vector2.DistanceSquared(start, localMouse) > dragSquared) pressed = null;
+            if (releasePending)
+            {
+                // Some clients expose only the nested WM_CAPTURECHANGED.
+                // Require a real release in this sample. Never infer a click from capture loss alone.
+                releasePending = false;
+                if (pressed is { } down && readRelease(hwnd) is { } up &&
+                    PvpWorldMap.InMiniView(up - center, radius, square) &&
+                    Vector2.DistanceSquared(down, up) <= dragSquared)
+                    clicked = (down, up);
+                pressed = null;
+            }
             var result = clicked;
             clicked = null;
             return result;
@@ -180,8 +206,16 @@ internal sealed class PvpCrystalWheel : IDisposable
                 ResetClick();
                 return;
             }
-            // The game may release capture immediately after a valid up.
-            if (message == CaptureChanged) { pressed = null; return; }
+            // Dalamud can release capture synchronously *inside* WM_LBUTTONUP,
+            // before our listener receives the outer message. A transfer to
+            // another window, in contrast, cancels the gesture immediately.
+            if (message == CaptureChanged)
+            {
+                releasePending = pressed.HasValue && position == 0 && !handled;
+                if (!releasePending) pressed = null;
+                return;
+            }
+            if (message != Move) releasePending = false;
             if (message == Move && !pressed.HasValue) return;
             if (handled || (keys & 0x72) != 0 || message > LeftDouble ||
                 (message != Move && foreground != null && foreground() != hwnd))
@@ -217,6 +251,7 @@ internal sealed class PvpCrystalWheel : IDisposable
     private void ResetClick()
     {
         clickTarget = 0;
+        releasePending = false;
         pressed = null;
         clicked = null;
     }

@@ -107,7 +107,7 @@ internal sealed partial class QuickWorldVisit
     {
         if (navigation.VisitNotice(panel: true) is { } notice) ImGui.TextWrapped(notice);
         ImGui.TextWrapped("优先当前主城，在外地按已解锁主城的水晶报价选旅馆。可指定一家，优先由 SPARROW 带到前台，AETHER GHOST 自动办理入住。");
-        ImGui.TextWrapped("旅馆本身免费，途中可能产生交通费。SPARROW 寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。");
+        ImGui.TextWrapped("旅馆本身免费，途中可能产生交通费。SPARROW 寻路失败或不可用时，若费用设置允许，可改用探路者。");
         var id = prefs.Current.TravelInn;
         var preferred = Inns.FirstOrDefault(r => r.Id == id);
         ImGui.SetNextItemWidth(MathF.Min(ImGui.GetContentRegionAvail().X, ImGui.GetFontSize() * 24));
@@ -138,7 +138,6 @@ internal sealed partial class QuickWorldVisit
         var visiting = player.HomeWorld.RowId != player.CurrentWorld.RowId;
         if (visiting) ImGui.TextWrapped("住宅传送需回到原服，可在「跨服」页一键回原服。");
         var current = CurrentList;
-        var grouped = crystals.InParty;
         var freeOnly = prefs.Current.FlagFare == FlagRoute.FreeOnly;
         foreach (var kind in new[] { Wayfinder.Residence.Personal, Wayfinder.Residence.Company, Wayfinder.Residence.Apartment })
         {
@@ -151,13 +150,13 @@ internal sealed partial class QuickWorldVisit
             if (kind != Wayfinder.Residence.Personal && ImGui.GetItemRectMax().X + ImGui.CalcTextSize(text).X +
                 ImGui.GetStyle().FramePadding.X * 2 + ImGui.GetStyle().ItemSpacing.X <=
                 ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X) ImGui.SameLine();
-            ImGui.BeginDisabled(visiting || q == null || grouped || freeOnly && q.Cost != 0);
+            ImGui.BeginDisabled(visiting || q == null || freeOnly && q.Cost != 0);
             try
             {
                 if (ImGui.Button(text) && q != null) BeginTravel(Trip.Crystal, quote: q);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui.SetTooltip(!current ? "正在读取游戏传送列表。" : q == null ? "当前传送列表中没有唯一可用的" + name + "目的地。" :
-                        grouped ? "组队时不发起邀请传送。" : freeOnly && q.Cost > 0 ? "当前设置为不许付款。" :
+                        freeOnly && q.Cost > 0 ? "当前设置为不许付款。" :
                         "传送到" + name + "的住宅区落点，使用游戏实时报价。");
             }
             finally { ImGui.EndDisabled(); }
@@ -196,15 +195,14 @@ internal sealed partial class QuickWorldVisit
             ImGui.TextWrapped("等待已解锁的普通水晶和实时报价。");
             return;
         }
-        var grouped = crystals.InParty;
-        if (grouped) ImGui.TextWrapped("组队期间暂停直接传送，避免向队友发送邀请。");
-        else ImGui.TextWrapped(prefs.Current.FlagFare == FlagRoute.FreeOnly
+        ImGui.TextWrapped(prefs.Current.FlagFare == FlagRoute.FreeOnly
             ? "当前不许付款，仅能前往零金币水晶。"
             : "点击传送按游戏报价直接出发，可能消耗金币。游戏确认窗口由你处理。");
+        ImGui.TextWrapped("组队时游戏可能向队友发送传送邀请，由队友自行决定是否接受。");
         var rows = region.Length == 0 ? available :
             available.Where(q => regions.GetValueOrDefault(q.Territory) == region).ToArray();
         var (id, save) = CrystalList(rows, areas, prefs.Current.TravelFavorites, crystalFilter.Trim(),
-            savedOnly, byPrice, grouped, prefs.Current.FlagFare == FlagRoute.FreeOnly);
+            savedOnly, byPrice, prefs.Current.FlagFare == FlagRoute.FreeOnly);
         if (id == 0) return;
         if (save) Save(c =>
         {
@@ -216,7 +214,7 @@ internal sealed partial class QuickWorldVisit
     }
 
     private static (uint, bool) CrystalList(Wayfinder.AetheryteQuote[] quotes, Dictionary<uint, string> zones,
-        HashSet<string>? saved, string query, bool only, bool price, bool grouped, bool freeOnly)
+        HashSet<string>? saved, string query, bool only, bool price, bool freeOnly)
     {
         var rows = quotes.Where(q => (!only || saved?.Contains(CrystalKey(q.Id)) == true) &&
             TravelCatalog.Matches(q.Id, q.Name, zones.GetValueOrDefault(q.Territory, ""), query));
@@ -246,7 +244,7 @@ internal sealed partial class QuickWorldVisit
                         ImGui.SameLine();
                     ImGui.TextDisabled(q.Cost == 0 ? "免费" : $"{q.Cost:N0} 金币");
                     ImGui.TableNextColumn();
-                    ImGui.BeginDisabled(grouped || freeOnly && q.Cost != 0);
+                    ImGui.BeginDisabled(freeOnly && q.Cost != 0);
                     try { if (ImGui.Button("传送")) result = (q.Id, false); }
                     finally { ImGui.EndDisabled(); }
                     if (wide) ImGui.SameLine();
@@ -282,7 +280,7 @@ internal sealed partial class QuickWorldVisit
             }
             finally { ImGui.EndCombo(); }
         }
-        ImGui.TextWrapped("优先由 SPARROW 按所选主城和旗标费用设置前往大水晶，使用游戏原生选服界面。寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。");
+        ImGui.TextWrapped("优先由 SPARROW 按所选主城和旗标费用设置前往大水晶。费用设置允许时，可改用探路者。组队时通过游戏原生选服界面跨界，能否跨界以游戏提示为准。");
         var detailed = prefs.Current.WorldVisitDiagnostics;
         if (ImGui.Checkbox("记录跨服诊断", ref detailed)) Save(c => c.WorldVisitDiagnostics = detailed);
         if (registered && ImGui.CollapsingHeader("拖到热键栏 · 回原服和收藏服务器"))

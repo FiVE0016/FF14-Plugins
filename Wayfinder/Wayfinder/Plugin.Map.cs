@@ -27,14 +27,16 @@ public sealed partial class Plugin
     private long mapTick, mapWait, arrival, idleAfterOffer;
     private int waitVersion = -1;
     private string mapStatus = "";
-    private string MapPhase => recovery.Pending ? "复核地图任务" : registeredOffer ? "核对已接任务" :
+    private string MapPhase => recovery.Pending ? "复核地图任务" : dutyVisit != null ? "处理副本解锁" :
+        seeking is { DutyEventId: > 0 } ? "前往副本解锁地点" : registeredOffer ? "核对已接任务" :
         offerSession?.Phase ?? (seeking != null ? "前往任务发放人" : following != null ? "核对后续任务" : "核对地图任务");
 
     // A follow-up borrows the offer/issuer machinery, never the map-wide
     // scan. Keep any existing queue and its original issuing territory intact.
     private bool BeginFollow(ulong actor, uint source, long now)
     {
-        if (!options.ContinueChain || actor == 0 || source is <= 0x10000 or > 0x1ffff ||
+        if (questTarget != null || sweep != null && catalog.Find(source)?.Territory != sweep.Area ||
+            !options.ContinueChain || actor == 0 || source is <= 0x10000 or > 0x1ffff ||
             identity.ContentId != actor || SkipWeapon(source) || !reader.Completed(source)) return false;
         handIns.Ignore(actor, source);
         following = new(actor, source);
@@ -99,16 +101,24 @@ public sealed partial class Plugin
             skip.UnionWith(deferredFollows);
         }
         if (sweep != null) skip.UnionWith(sweep.Handled);
-        return catalog.Successor(chain.Source, journal, position, zone, skip, options.SkipWeaponQuests);
+        var candidate = catalog.Successor(chain.Source, journal, position, zone, skip, options.SkipWeaponQuests);
+        return sweep == null || candidate?.Territory == sweep.Area && sweep.Eligible(candidate) &&
+            (candidate.Accepted || candidate.MarkerConfirmed) ? candidate : null;
     }
 
-    private void StartMap()
+    private void StartMap(QuestGoal? target = null, CatalogQuest? service = null, bool guide = false)
     {
         if (disposed || Executing || !catalog.Ready || catalogArea == 0 || catalogOwner == 0 ||
             identity.ContentId != 0 && identity.ContentId != catalogOwner ||
             client.TerritoryType != 0 && client.TerritoryType != catalogArea) return;
         ResetAcceptance();
+        questTarget = target;
+        singleDuty = service;
+        guideDuty = guide;
+        dutyRetry = 0;
+        if (target == null && service == null) mapResult = null;
         sweep = new(catalogOwner, catalogArea);
+        sweep.RememberDuties(catalog.DutyOffers);
         sweep.Remember(catalog.ForAutomation(options.SkipWeaponQuests));
 #if JOURNAL
         WayJournal.Begin("开始地图任务", $"区域 {catalogArea}");
@@ -127,6 +137,13 @@ public sealed partial class Plugin
         pendingPathfinder = null;
         cityTrip = null;
         ticketTrip = null;
+        if (dutyVisit != null)
+        {
+            dutyVisit = null;
+            dutyScene.Reset();
+            dialog.CancelUnlocks();
+            dialog.Free.Stop();
+        }
         seeking = null;
         offerSession = null;
         offerRetry = null;
@@ -150,6 +167,7 @@ public sealed partial class Plugin
         mapTick = now + 750;
         mapWait = now;
         HoldAcceptance(now);
+        if (dutyVisit != null) { mapStatus = "复核副本解锁回执"; return; }
         if (defer && offerSession != null)
         {
             // A delayed acceptance can still reach the journal. Wait for it
@@ -174,6 +192,13 @@ public sealed partial class Plugin
     {
         following = null;
         sweep = null;
+        changingFor = null;
+        switchedFor = 0;
+        questTarget = null;
+        singleDuty = null;
+        guideDuty = false;
+        dutyRetry = 0;
+        afterGoalHandIn = false;
         ClearOfferTrip();
         waitVersion = -1;
         mapRound = [];
@@ -183,10 +208,13 @@ public sealed partial class Plugin
     private void MapBatchFinished(uint[] deferred)
     {
         if (sweep == null) return;
+        afterGoalHandIn = questTarget is { Guide: false } target && deferred.Length == 0 &&
+            mapRound.Length == 1 && mapRound[0] != target.Id && reader.Completed(mapRound[0]);
         sweep.EndRound(mapRound, deferred, Environment.TickCount64, journal);
         mapRound = [];
         ClearOfferTrip();
-        mapStatus = $"地图任务 · 完成 {sweep.Completed} · 暂放 {sweep.Deferred} · 检查后续任务";
+        mapStatus = questTarget != null ? $"「{questTarget.Name}」 · 重新核对任务进度" :
+            $"地图任务 · 完成 {sweep.Completed} · 暂放 {sweep.Deferred} · 检查后续任务";
         waitVersion = catalog.Version;
         mapWait = Environment.TickCount64;
         catalog.Refresh();
@@ -211,6 +239,11 @@ public sealed partial class Plugin
     private void DeferOffer(string reason)
     {
         if (seeking == null) return;
+        if (seeking.DutyEventId != 0)
+        {
+            if (dutyVisit == null) PostponeService(seeking, Environment.TickCount64, reason);
+            return;
+        }
         var receipt = registeredOffer || offerSession is { Submitted: true };
         var now = Environment.TickCount64;
         if (sweep == null)
@@ -255,8 +288,10 @@ public sealed partial class Plugin
     {
         // Never convert an outstanding receipt into another attempt.
         if (registeredOffer || offerSession is { Submitted: true }) return;
-        if (rejected) catalog.ReviewOffer(entry, reason);
-        else catalog.Refresh();
+        // An estimate stays eligible across normal catalogue refreshes.
+        // Require new live evidence before choosing a withdrawn issuer again.
+        catalog.ReviewOffer(entry, reason, markerAbsent: !rejected);
+        sweep?.Reviewed(entry.Id);
         sweep?.Withdraw(entry.Id);
         ResetInputs();
         ResetAcceptance();
@@ -277,15 +312,17 @@ public sealed partial class Plugin
         Note(detail);
     }
 
-    private void FinishMap(string reason)
+    private void FinishMap(string reason, bool reached = false)
     {
         if (following != null) { EndFollow(reason); return; }
         if (sweep == null) return;
-        var result = $"{Region(sweep.Area)}本轮结束 · 完成 {sweep.Completed} · 暂放 {sweep.Deferred}。{reason}";
+        var result = MapSummary(sweep, reason);
+        var restore = !reached || questTarget is not { Guide: true, ChangeJob: true };
 #if JOURNAL
         WayJournal.Note("地图任务结束", $"完成 {sweep.Completed} 暂放 {sweep.Deferred}");
 #endif
         StopMap();
+        EndQuestJob(restore);
         catalog.Refresh();
         hint = result;
         hintUntil = Environment.TickCount64 + 10000;
@@ -312,7 +349,7 @@ public sealed partial class Plugin
             !WayNavigation.InputAvailable || objects.LocalPlayer is not { } player) return;
         if (nav.ManualMovement) { mapTick = now + 500; return; }
         if (now < mapTick) return;
-        mapTick = now + (offerSession == null ? 200 : 75);
+        mapTick = now + (offerSession == null && dutyVisit == null ? 200 : 75);
         zone = catalogArea;
         position = player.Position;
 #if JOURNAL
@@ -325,9 +362,10 @@ public sealed partial class Plugin
             mapStatus = "遭遇战斗，脱战后核对任务";
             return;
         }
+        if (dutyVisit is { } visit) { FollowDuty(visit, now); return; }
         if (mapGate is { } walk)
         {
-            if (seeking == null || reader.Completed(seeking.Id) || reader.ReadJournal().Any(q => q.Id == seeking.Id) ||
+            if (seeking == null || SeekingChanged(seeking) ||
                 Unsafe(false, true) != null || now - mapWait > 600000)
             { Recover("接取目标或地图条件变化，重新规划。"); return; }
             FollowGate(walk, now, true);
@@ -335,7 +373,7 @@ public sealed partial class Plugin
         }
         if (mapSpatial is { } path)
         {
-            if (seeking == null || reader.Completed(seeking.Id) || reader.ReadJournal().Any(q => q.Id == seeking.Id) ||
+            if (seeking == null || SeekingChanged(seeking) ||
                 Unsafe(false, true) != null || now - mapWait > 600000)
             { Recover("接取目标或三维路线条件变化，重新规划。"); return; }
             FollowSpatial(path, now, true);
@@ -355,14 +393,14 @@ public sealed partial class Plugin
         }
         // Hand-in can lead straight into a menu, an offer or an already
         // registered introduction. Never interact with the issuer twice.
-        if (following is { } queued && catalog.Ready && waitVersion != catalog.Version &&
+        if ((following != null || afterGoalHandIn) && catalog.Ready && waitVersion != catalog.Version &&
             dialog.RecoveryWindow && (dialog.InEvent || dialog.OfferListVisible || dialog.AcceptanceBlocker() == "JournalAccept") &&
             !player.IsCasting && !nav.Running &&
             !crystals.ConfirmPending && !ferry.Submitted && Unsafe(true) == null &&
             dialog.ReadInput() == QuestInteraction.InputState.Clear &&
-            (seeking ?? NextFollow(queued)) is { } candidateOffer &&
+            (seeking ?? (following is { } queued ? NextFollow(queued) : PendingGoalOffer())) is { } candidateOffer &&
             ResumeFollowOffer(candidateOffer, now)) return;
-        if(following!=null && catalog.Ready && waitVersion!=catalog.Version && CloseTaskWindows(now)) return;
+        if ((following != null || afterGoalHandIn) && catalog.Ready && waitVersion != catalog.Version && CloseTaskWindows(now)) return;
         if (InMovie || gui.GameUiHidden || dialog.InEvent || dialog.RecoveryWindow || player.IsCasting ||
             crystals.ConfirmPending || ferry.Occupied || ride.Transition ||
             Unsafe(false, travelling: true) != null || dialog.ReadInput() != QuestInteraction.InputState.Clear)
@@ -380,7 +418,7 @@ public sealed partial class Plugin
         if (seeking == null && following is { } chain)
         {
             var candidate = NextFollow(chain);
-            if (candidate == null || candidate.PendingOffer && candidate.Territory == zone)
+            if (candidate == null || candidate.PendingOffer)
             {
                 // Loading the catalogue or watching the ending must not spend
                 // the grace period for delayed unlocks and new map markers.
@@ -410,54 +448,11 @@ public sealed partial class Plugin
             mapStatus = $"{(title.Length > 0 ? title : "同系列任务")} · 下一环「{candidate.Name}」";
             Note(mapStatus);
         }
-        if (seeking == null)
+        if (seeking == null && (plan == null || !ChooseQuest(plan, now) || seeking == null)) return;
+        if (seeking.DutyEventId != 0)
         {
-            if (plan == null) return;
-            var eligible = catalog.ForAutomation(options.SkipWeaponQuests);
-            if (zone == plan.Area) plan.Remember(eligible);
-            var acquired = plan.Accepted(eligible, journal);
-            if (acquired.Length > 0) { firstEmptyScan = 0; StartRound(acquired); return; }
-            var nextQuest = plan.Next(eligible, journal, position, zone);
-            if (nextQuest == null)
-            {
-                if (firstEmptyScan == 0) firstEmptyScan = now;
-                if (now - firstEmptyScan < 2500 || plan.CanRetry)
-                {
-                    if (plan.CanRetry)
-                    {
-                        // The catalogue already notices journal and marker
-                        // changes. Don't rebuild it every second during backoff.
-                        var retry = plan.Revisit(eligible, journal, reader.Completed, now, zone);
-                        mapStatus = retry ? "复核可继续的任务。" : "保留未完成项，稍后自动复核。";
-                        mapTick = now + (retry ? 200 : 1500);
-                        return;
-                    }
-                    mapStatus = "复核地图任务和接取条件。";
-                    waitVersion = catalog.Version;
-                    catalog.Refresh();
-                    mapTick = now + 1000;
-                    return;
-                }
-                var pending = eligible.Count(q => q.Territory == plan.Area && q.PendingOffer);
-                FinishMap(pending == 0 ? "当前没有其他符合条件的任务。" :
-                    $"另有 {pending} 项待核实，未确认可接。");
-                return;
-            }
-            firstEmptyScan = 0;
-            if (!QuestInteraction.JournalHasRoom())
-            {
-                mapStatus = "等待任务日志有空位，保留现有任务。";
-                mapTick = now + 1500;
-                return;
-            }
-            if (!plan.TryOffer(nextQuest.Id)) { mapTick = now + 1000; return; }
-            seeking = nextQuest;
-#if JOURNAL
-            WayJournal.Note("选择地图任务", $"任务 {nextQuest.Id}");
-#endif
-            ResetAcceptance();
-            mapStatus = $"寻找发放人 · {seeking.Name}";
-            Note(mapStatus);
+            ApproachIssuer(seeking, now);
+            return;
         }
         if (reader.Completed(seeking.Id))
         {
@@ -476,7 +471,8 @@ public sealed partial class Plugin
         if (journal.FirstOrDefault(q => q.Id == seeking.Id) is { } accepted)
         {
             nav.Stop();
-            StartRound([accepted]);
+            if (GuideToIssuer) LeadAccepted(accepted);
+            else StartRound([accepted]);
             return;
         }
         ApproachIssuer(seeking, now);
@@ -529,6 +525,7 @@ public sealed partial class Plugin
             }
             else if (!dialog.HasOfferChoice(entry.Name)) return false;
         }
+        afterGoalHandIn = false;
         seeking = entry;
         offerSession = open;
         offerEvidence = new();
@@ -578,7 +575,7 @@ public sealed partial class Plugin
         var distance = Vector3.Distance(position, goal.Position);
         var live = local && goal.ObjectId != 0;
         var reachable = live && dialog.CanReach(goal);
-        if (local && !ride.Flying && (reachable || distance <= 3.5f && (ride.Mounted || !live)))
+        if (local && !ride.Flying && (reachable || distance <= 3.5f && (ride.Mounted || !live || GuideToIssuer || entry.DutyEventId != 0)))
         {
             if (!nav.CanReleaseAtGoal(position, now)) { Recover("路线已取消或被接管。"); return; }
             if (nav.Running || nav.GroundLeg) nav.StopForInteraction(now);
@@ -588,22 +585,39 @@ public sealed partial class Plugin
                 if (ride.Dismount(now) == TravelState.Blocked) Recover(ride.Status);
                 return;
             }
+            if (GuideToIssuer)
+            {
+                FinishMap($"已抵达「{entry.Name}」的接取地点，未与发放人交互。", reached: true);
+                return;
+            }
             if (arrival == 0) arrival = now;
+            if (entry.DutyEventId != 0)
+            {
+                OpenDuty(entry, goal, live && reachable, now);
+                return;
+            }
             if (!live || !reachable)
             {
-                if (now - arrival > 5000) DeferOffer("发放人暂未出现。");
+                if (now - arrival > 5000)
+                {
+                    if (!QuestCatalog.AvailableHere(entry, zone))
+                        WithdrawOffer(entry, "现场未找到发放人或可接标记，等待标记更新。", false);
+                    else DeferOffer("发放人暂未出现。");
+                }
                 return;
             }
             if (now - arrival < 450) return;
             // A reachable NPC can also run a service. A cached estimate,
             // another quest at this NPC or the NPC's name cannot authorize a click.
             var refreshed = catalog.Rows.FirstOrDefault(q => q.Id == entry.Id);
-            var confirmed = OfferEvidence.Eligible(entry, refreshed, zone) && QuestCatalog.AvailableHere(entry, zone);
-            if (!confirmed || goal.DataId != entry.Issuer ||
+            var marker = QuestCatalog.AvailableHere(entry, zone);
+            if (!marker || !OfferEvidence.Eligible(entry, refreshed, zone) ||
+                !refreshed!.EligibleJobs.Contains(identity.ClassJob.RowId) || goal.DataId != entry.Issuer ||
                 !string.Equals(entry.IssuerName, goal.Name.Trim(), StringComparison.Ordinal))
             {
                 if (now - arrival < 2500) return;
-                WithdrawOffer(entry, "未核实任务标记或发放人，未发起交互。", confirmed);
+                WithdrawOffer(entry, marker ? "发放人或任务条件未通过核对，未发起交互。" :
+                    "到达接取地点后未发现匹配的可接标记，未发起交互。", marker);
                 return;
             }
             if (options.WatchOffers) ObserveAcceptance(now);
@@ -655,19 +669,18 @@ public sealed partial class Plugin
                     mapWait = now;
                     return;
                 }
-                var grouped = !local && PartyTravel;
                 var fares = CurrentFares;
                 if (!local && nav.Inspect(now, out var realm, out var ground, out var providers) && !realm && ground)
                 {
                     if (!TryFieldRoute(goal, now, true, WayRoute.NativeTransfer(providers)) &&
                         !TryPathfinderFallback(goal, now, true))
-                        DeferOffer("未找到符合费用和组队设置的出入口或水晶路线。");
+                        DeferOffer("未找到符合费用设置的出入口或水晶路线。");
                     return;
                 }
                 var preferred = options.MountId;
                 nav.MountId = preferred != 0 && RideController.Unlocked(preferred) ? preferred : 0;
                 nav.Roulette = options.UseRoulette || preferred != nav.MountId;
-                if (!local && !BeginRemote(goal, fares, grouped, now))
+                if (!local && !BeginRemote(goal, fares, now))
                 {
                     if (StandaloneFollow)
                     {
@@ -679,9 +692,9 @@ public sealed partial class Plugin
                 }
                 nav.AutoPayFares = fares.Tickets;
                 triedTransport = true;
-                issuingTransfer = fares.MayCharge(!local, grouped);
+                issuingTransfer = fares.MayCharge(!local);
                 var started = nav.Launch(goal, local, fares.Strategy,
-                    options.Mount, options.Flight, fares.Teleport, now, cityNetwork: city, party: grouped,
+                    options.Mount, options.Flight, fares.Teleport, now, cityNetwork: city,
                     allowFreeWarps: fares.AllowFreeWarps);
                 remoteTransfer = started && issuingTransfer;
                 issuingTransfer = false;
@@ -731,7 +744,7 @@ public sealed partial class Plugin
         if (!trip.Submitted)
         {
             if (dialog.ReadInput() != QuestInteraction.InputState.Clear) return;
-            if (reader.Completed(seeking.Id) || reader.ReadJournal().Any(q => q.Id == seeking.Id) ||
+            if (SeekingChanged(seeking) ||
                 InMovie || gui.GameUiHidden || dialog.RecoveryWindow || dialog.InEvent || player.IsCasting ||
                 Unsafe(false, travelling: true) != null)
             { Recover("下马期间接取状态变化，未发起传送。"); return; }

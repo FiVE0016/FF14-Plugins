@@ -48,14 +48,8 @@ public sealed partial class Plugin
             restoreWindow=false;
         }
         using var appearance=new UiPaint.Scope(settings.UiColors,0,colors);
-        foreach(var (slot,tint) in Palette) ImGui.PushStyleColor(slot,UiPaint.Tint(slot,tint));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding,0f);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding,Vector2.Zero);
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding,em*.28f);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding,em*.21f);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding,new Vector2(.54f,.32f)*em);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new Vector2(.5f,.39f)*em);
-        try
+        using var style=new SuiteUi.Style(em);
+        using (new SuiteColors.Palette(WindowColors))
         {
             var flags=ImGuiWindowFlags.NoCollapse|ImGuiWindowFlags.NoTitleBar|ImGuiWindowFlags.NoScrollbar|
                 ImGuiWindowFlags.NoScrollWithMouse;
@@ -82,80 +76,17 @@ public sealed partial class Plugin
                 if(mapOnly) ToggleMap();
             }
         }
-        finally { ImGui.PopStyleVar(6); ImGui.PopStyleColor(Palette.Length); }
         FinishDistanceEdits();
     }
 
-    private void Navigation(float em)
+    private void Navigation()
     {
-        var width=ImGui.GetContentRegionAvail().X;
-        var gap=ImGui.GetStyle().ItemSpacing;
-        bool narrow=width<31*em;
         var atlas=AtlasDisplay();
         var plan=route is { State:Phase.Active } or { ReadyPreview:true }?route:null;
         var here=route?.State==Phase.Active || trail.Count==0 ? position : trail.Here;
-        var distance=route==null?default:RouteDistance.Measure(plan==null?here:position,route.Goal,
+        remaining=route==null?default:RouteDistance.Measure(plan==null?here:position,route.Goal,
             plan==null?null:atlas.FullPath,atlas.Next);
-        var cache=string.IsNullOrWhiteSpace(atlas.Status)?"无数据":atlas.Status;
-        if (!cache.StartsWith("网格缓存",StringComparison.Ordinal)) cache="网格缓存 · "+cache;
-        if (route!=null && !narrow) cache+="   ·   "+(Busy?risk.Summary:"上次威胁快照");
-        ImGui.PushTextWrapPos(0);
-        try
-        {
-            if(pathfinderHold!=null) ImGui.TextColored(Amber,pathfinderHold+"，仅可预览");
-            if(!drive.Available) ImGui.TextColored(Amber,drive.Status+"，仅提供预览");
-            ImGui.TextUnformatted(message);
-            ImGui.TextColored(Muted,cache);
-            if(route!=null)
-            {
-                var speed=float.IsFinite(atlas.Speed) && atlas.Speed>0?$"{atlas.Speed:F1} 米/秒":"—";
-                var metric=distance.Planned?"本区余程":"终点直距";
-                var remaining=$"{metric} {distance.Meters:F1} 米   ·   速度 {speed}";
-                var timing=$"预计 {distance.Estimate(preview?0:atlas.Speed)}   ·   重规划 {route.Replans} 次";
-                if(atlas.Repairs>0 && !narrow) timing+=$"（接回原路 {atlas.Repairs} 次）";
-                ImGui.TextColored(Amber,remaining);
-                if(ImGui.CalcTextSize(remaining).X+ImGui.CalcTextSize(timing).X+2*gap.X<=width)
-                    ImGui.SameLine(0,2*gap.X);
-                ImGui.TextUnformatted(timing);
-            }
-        }
-        finally { ImGui.PopTextWrapPos(); }
-        if(!mapOnly)
-        {
-            if(!Busy || personal is {FromFlag:true}) Actions(width,em);
-            else if(external) ImGui.TextWrapped("停止当前路段后，发起插件仍可续行。要结束整个行程，请在发起插件中停止。");
-        }
-        Map(here,plan,atlas,distance.Planned);
-    }
-
-    private void Actions(float width,float em)
-    {
-        var ownFlag=personal is {FromFlag:true};
-        var gap=ImGui.GetStyle().ItemSpacing.X;
-        var cols=width>=37*em?6:3;
-        var size=new Vector2(Math.Max(1,MathF.Floor((width-(cols-1)*gap)/cols)),Math.Max(ImGui.GetFrameHeight(),1.96f*em));
-        void Action(string text,string command,int order)
-        {
-            if(order%cols!=0) ImGui.SameLine();
-            bool toggle=command=="flag";
-            if(toggle) text=ownFlag?"停止前往###SparrowFlag":"前往旗标###SparrowFlag";
-            bool primary=order%3==1;
-            ImGui.BeginDisabled(ownFlag?!toggle:pathfinderHold!=null&&!command.StartsWith("preview ",StringComparison.Ordinal));
-            if(primary) ImGui.PushStyleColor(ImGuiCol.Button,UiPaint.Color(UiPart.Selected,new(.36f,.225f,.103f,1)));
-            try
-            {
-                if(!ImGui.Button(text,size)) return;
-                if(ownFlag) RequestStop(true);
-                else pending=new(command,true);
-            }
-            finally
-            {
-                if(primary) ImGui.PopStyleColor();
-                ImGui.EndDisabled();
-            }
-        }
-        Action("预览目标","preview target",0); Action("前往目标","target",1); Action("飞往目标","fly target",2);
-        Action("预览旗标","preview flag",3); Action("前往旗标","flag",4); Action("飞往旗标","fly flag",5);
+        Map(here,plan,atlas,remaining.Planned);
     }
 
     // Do not expose intermediate typed values to the live threat map or restart
@@ -199,29 +130,36 @@ public sealed partial class Plugin
         var em = ImGui.GetFontSize();
         Section("避怪策略");
         bool changed = Switch("自动避开怪物仇恨范围", ref settings.Avoid);
+        SuiteUi.Help("优先绕开敌人。终点在危险区或没有安全通道时，尽量缩短暴露路程。主动前往的目标自身不计入避怪。");
+        var spacing = ImGui.GetStyle();
+        var fieldWidth = Math.Max(4 * em, ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize("额外安全距离").X
+            - SuiteUi.HelpWidth - spacing.ItemSpacing.X - spacing.ItemInnerSpacing.X - 2);
         if (settings.Avoid)
         {
-            ImGui.SetNextItemWidth(Math.Max(4*em,ImGui.GetContentRegionAvail().X-7*em));
+            ImGui.SetNextItemWidth(fieldWidth);
             radiusActive = DistanceSlider("估算半径", settings.Radius, ref radiusDraft, 3, 40);
-            ImGui.SetNextItemWidth(Math.Max(4*em,ImGui.GetContentRegionAvail().X-7*em));
+            SuiteUi.Help("用这个距离估算怪物可能发现你的范围。调大后路线会离怪物更远。松开滑块、按回车或移开焦点后生效。");
+            ImGui.SetNextItemWidth(fieldWidth);
             marginActive = DistanceSlider("额外安全距离", settings.Margin, ref marginDraft, 0, 15);
+            SuiteUi.Help("在估算半径外再留一段距离，给怪物移动留出余量。调得过大时可能造成绕路。");
             changed |= Switch("参考远处可能出现的怪物", ref settings.UseSites);
+            SuiteUi.Help("在野外参考远处可能的怪物位置。灰圈代表推测范围，靠近后以实际观察为准。");
         }
-        ImGui.TextWrapped("优先绕开敌人。终点在危险区或没有安全通道时，尽量缩短暴露路程。主动前往的目标自身不计入避怪。");
         int preference = Enum.IsDefined(settings.Preference) ? (int)settings.Preference : 0;
-        ImGui.SetNextItemWidth(Math.Max(4*em,ImGui.GetContentRegionAvail().X-7*em));
+        ImGui.SetNextItemWidth(fieldWidth);
         if (ImGui.Combo("路线偏好", ref preference, new[] { "优先省时", "优先省钱", "优先安全" }, 3))
         {
             settings.Preference = (RoutePreference)preference;
             changed = true;
         }
-        ImGui.TextWrapped("SPARROW 自主跨区只走免费出口。费用相同时按全程耗时选路。优先安全会在开启避怪后进一步比较沿途威胁。");
+        SuiteUi.Help("SPARROW 自主跨区只走免费出口。费用相同时按全程耗时选路。优先安全会在开启避怪后进一步比较沿途威胁。");
         ImGui.Spacing();
         Section("联动与操作");
         bool ipcChanged = Switch("允许 WAYFINDER 等插件请求导航", ref settings.AllowIpc);
+        SuiteUi.Help("AETHER GHOST 和 WAYFINDER 等插件可请求快雀寻路和移动。要结束整趟行程，请在发起插件中停止。");
         if(Switch("在本机记录寻路与故障回放",ref settings.RecordRoutes))
             savedAt=Environment.TickCount64+350;
-        ImGui.TextWrapped("仅记录导航期间的坐标、路线及移动事件。最多保留 16 段，关闭后停止采集，已有文件仍可回看。输入 /sparrow replay 打开。");
+        SuiteUi.Help("仅记录导航期间的坐标、路线及移动事件。最多保留 16 段，关闭后停止采集，已有文件仍可回看。输入 /sparrow replay 打开。");
         if (changed || ipcChanged)
         {
             settings.Radius = Math.Clamp(settings.Radius, 3, 40);
@@ -229,20 +167,15 @@ public sealed partial class Plugin
             refresh |= changed;
             savedAt = Environment.TickCount64 + 350;
         }
-        Section("外观");
+        SuiteUi.Section("外观", Amber, EdgeInk, () => SuiteUi.Help("调整配色与透明度。预览满意后点击「保存配色」。"));
         colors.Draw(settings.UiColors,0,value=>{ settings.UiColors=value; savedAt=Environment.TickCount64+350; });
-        ImGui.TextWrapped("调整各处的配色与透明度。预览满意后点击「保存配色」。");
-
-        ImGui.PushTextWrapPos(0);
-        try { ImGui.TextColored(Muted,$"/sparrow map   ·   /sparrow stop   ·   {BuildLabel}"); }
-        finally { ImGui.PopTextWrapPos(); }
     }
 
     private void Map(Vector3 here, RouteSession? plan, in AtlasView atlas, bool full)
     {
         var draw = ImGui.GetWindowDrawList();
         var low = lastMapOrigin = ImGui.GetCursorScreenPos();
-        var size = lastMapSize = Vector2.Max(new(120, 56), ImGui.GetContentRegionAvail());
+        var size = lastMapSize = Vector2.Max(Vector2.One, ImGui.GetContentRegionAvail());
         var high = low + size;
         ImGui.InvisibleButton("##SparrowRouteMap", size);
 
@@ -415,12 +348,11 @@ public sealed partial class Plugin
                 draw.AddCircleFilled(at, 5.5f, 0xffffffff, 24);
             }
             if (compact) return;
-            var caption = $"北 ↑   ·   每格 {grid:0.##} 米";
+            var caption = $"上方为北   ·   每格 {grid:0.##} 米";
             draw.AddText(low + new Vector2(10, 8), 0xffdfd9d4, caption);
-            var help = "滚轮缩放   左键拖动   双击切换大图";
-            var helpWidth = ImGui.CalcTextSize(help).X;
-            if (size.X > helpWidth + ImGui.CalcTextSize(caption).X + 50)
-                draw.AddText(new Vector2(high.X - helpWidth - 10, low.Y + 8), 0xffdfd9d4, help);
+            if (ImGui.IsItemHovered() && !ImGui.IsMouseDragging(ImGuiMouseButton.Left) &&
+                ImGui.GetMousePos().Y<=low.Y+height+10)
+                ImGui.SetTooltip("滚轮缩放，左键拖动，双击切换大图");
             int order = 0;
             foreach (var key in keys)
             {

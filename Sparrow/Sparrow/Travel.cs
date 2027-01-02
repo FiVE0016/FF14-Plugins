@@ -59,6 +59,9 @@ public sealed partial class Plugin
         var fly = pi.GetIpcProvider<Vector2,ulong>("Sparrow.FlyFlag");
         fly.RegisterFunc(FlyFlag);
         unregister.Push(fly.UnregisterFunc);
+        var dive = pi.GetIpcProvider<Vector2,ulong>("Sparrow.DiveFlag");
+        dive.RegisterFunc(DiveFlag);
+        unregister.Push(dive.UnregisterFunc);
         var travel = pi.GetIpcProvider<uint,Vector3,float,bool,ulong>("Sparrow.Travel");
         travel.RegisterFunc((area,at,radius,flag) => Ready ? Travel(area,at,radius,flag,true,false) : 0);
         unregister.Push(travel.UnregisterFunc);
@@ -77,8 +80,25 @@ public sealed partial class Plugin
             flags[ConditionFlag.Diving] || drive.Manual || objects.LocalPlayer is not { IsDead:false } me)
             return 0;
         var near = new Vector3(pin.X,me.Position.Y,pin.Y);
-        if (!Valid(near) || !FlightDestination(near,out var goal)) return 0;
-        return Begin(goal,1.5f,TravelMode.Flight,true,false,0);
+        if (!Valid(near) || !terrain.ProjectFlag(near,out var floor,out bool wet) ||
+            wet && !terrain.DeckOverWater(floor,out floor) ||
+            terrain.Nearest(floor,0,.25f) is not { } goal || !terrain.DryFooting(goal)) return 0;
+        var plan = new AirTransfer(goal,1.5f) { LandAtFlag=true };
+        var id = Begin(plan.FlightGoal,plan.FlightRadius,TravelMode.Flight,true,false,0);
+        if (id != 0) transfer = plan;
+        return id;
+    }
+
+    private ulong DiveFlag(Vector2 pin)
+    {
+        if (!Ready || Busy || !Stable || !scene.Ready || drive.Manual || identity.ContentId == 0 ||
+            objects.LocalPlayer is not { IsDead:false } me || !Valid(me.Position) ||
+            CurrentPin() is not { } flag || !flag.MatchesDive(client.TerritoryType,Natural,pin)) return 0;
+        var near = flag.AtHeight(me.Position.Y);
+        if (!Valid(near) || !PinFloor(near,out var goal,out var projection)) return 0;
+        var id = Begin(goal,1.5f,TravelMode.Dive,true,false,0);
+        if (id != 0 && projection.Length != 0) route?.Observe(projection);
+        return id;
     }
 
     // Lazy and incremental even if several consumers ask for candidates in

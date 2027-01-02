@@ -10,7 +10,8 @@ namespace LocalToolkit;
 // Keep only this frame's screen rectangles; no native object or plugin reference survives.
 internal sealed class PvpMiniLayers
 {
-    private readonly List<Vector4> masks = new(64);
+    private readonly List<(Vector4 Bounds, bool Round)> masks = new(64);
+    private readonly Vector4[] commands = new Vector4[7];
     private List<Vector4> visible = new(16), next = new(16);
     private int start, zoomMasks;
     private Vector4 northLock;
@@ -37,8 +38,12 @@ internal sealed class PvpMiniLayers
             max.X > northLock.X && max.Y > northLock.Y) return true;
         for (var i = first; i < masks.Count; i++)
         {
-            var r = masks[i];
-            if (min.X < r.Z && min.Y < r.W && max.X > r.X && max.Y > r.Y) return true;
+            var (r, round) = masks[i];
+            if (min.X >= r.Z || min.Y >= r.W || max.X <= r.X || max.Y <= r.Y) continue;
+            if (!round) return true;
+            var center = new Vector2(r.X + r.Z, r.Y + r.W) * .5f;
+            var radius = (r.Z - r.X) * .5f;
+            if (Vector2.DistanceSquared(Vector2.Clamp(center, min, max), center) <= radius * radius) return true;
         }
         return false;
     }
@@ -159,6 +164,11 @@ internal sealed class PvpMiniLayers
 
     private unsafe void CaptureUnit(AtkUnitBase* unit, bool peerMap, bool bottom, Vector2 origin, Vector2 size)
     {
+        // World labels can have both a WindowNode and child artwork. Neither
+        // should cut holes in a map or steal its click target.
+        var name = unit->Name;
+        if (name.StartsWith("NamePlate\0"u8) || name.StartsWith("_NamePlate\0"u8) ||
+            name.StartsWith("_TargetCursor\0"u8) || name.StartsWith("_PopUpText\0"u8)) return;
         var hotbar = HotbarSlots(unit->Name);
         if (hotbar != 0)
         {
@@ -183,9 +193,14 @@ internal sealed class PvpMiniLayers
         }
         // Windowless HUDs and chat can have a screen-sized transparent
         // canvas. Only reserve their visible artwork, never hit rectangles.
-        if (!bottom || unit->Name.StartsWith("NamePlate"u8)) return;
+        if (!bottom) return;
         var budget = 512;
-        CaptureArtwork(unit->RootNode, origin, size, 0, ref budget, unit->Name.StartsWith("_MainCommand\0"u8));
+        var main = name.StartsWith("_MainCommand\0"u8);
+        if (main) Array.Clear(commands);
+        CaptureArtwork(unit->RootNode, origin, size, 0, ref budget, main);
+        if (main)
+            foreach (var button in commands)
+                if (button.Z > 0) CoverCommand(new(button.X, button.Y), new(button.Z, button.W));
     }
 
     // Sample the actual disk, excluding the empty corners of its bounding box.
@@ -196,7 +211,7 @@ internal sealed class PvpMiniLayers
         if (len >= 0) name = name[..len];
         for (var i = first; i < masks.Count && sampled < 6; i++)
         {
-            var r = masks[i];
+            var r = masks[i].Bounds;
             var min = new Vector2(r.X, r.Y) - sample.Center;
             var max = new Vector2(r.Z, r.W) - sample.Center;
             var nearest = Vector2.Clamp(Vector2.Zero, min, max);
@@ -284,7 +299,20 @@ internal sealed class PvpMiniLayers
             {
                 if (mainCommands && node->Type == NodeType.Image && node->Width == 32 && node->Height == 32 &&
                     MathF.Abs(span.X - span.Y) < 1)
-                    CoverCommand(origin + pos, span);
+                {
+                    // Some HUD layouts only expose the seven root shadows, not
+                    // the nested images. Use the CN ULD offset to locate each
+                    // button once. Its own image wins regardless of visit order.
+                    var part = ((AtkImageNode*)node)->PartId;
+                    if (part is >= 1 and <= 7) commands[part - 1] = new(origin + pos, span.X, span.Y);
+                    else if (part == 0 && node->NodeId is >= 9 and <= 15 && node->ParentNode != null &&
+                        node->ParentNode->NodeId == 1 && commands[node->NodeId - 9].Z == 0)
+                    {
+                        var offset = span * new Vector2(2, 1) / 32;
+                        commands[node->NodeId - 9] = new(origin + pos - offset, span.X, span.Y);
+                    }
+                    else if (part > 7) Cover(origin + pos, origin + pos + span);
+                }
                 else Cover(origin + pos, origin + pos + span);
             }
         }
@@ -310,15 +338,10 @@ internal sealed class PvpMiniLayers
 
     private void CoverCommand(Vector2 pos, Vector2 span)
     {
-        // CN MainCommand.uld uses round 32px icons (including the high-res
-        // atlas). A square scissor exposes the old map through their corners.
-        // Use a few shared horizontal bands to bound the number of scissors.
-        ReadOnlySpan<int> edges = [1, 4, 10, 22, 28, 31];
-        ReadOnlySpan<int> inset = [7, 2, 1, 2, 7];
-        var scale = span / 32;
-        for (var i = 0; i < inset.Length; i++)
-            Cover(pos + new Vector2(inset[i], edges[i]) * scale,
-                pos + new Vector2(32 - inset[i], edges[i + 1]) * scale);
+        // Half-alpha contour of the CN 32px and 64px MainCommand icons.
+        var center = pos + span * .5f;
+        var radius = span.X * (span.X >= 48 ? 14.2f : 14.4f) / 32;
+        masks.Add((new(center - new Vector2(radius), center.X + radius, center.Y + radius), true));
     }
 
     private static bool CompactHud(ReadOnlySpan<byte> name) =>
@@ -379,45 +402,108 @@ internal sealed class PvpMiniLayers
     internal void Cover(Vector2 a, Vector2 b)
     {
         if (a.X < b.X && a.Y < b.Y && float.IsFinite(a.LengthSquared() + b.LengthSquared()))
-            masks.Add(new(MathF.Floor(a.X), MathF.Floor(a.Y), MathF.Ceiling(b.X), MathF.Ceiling(b.Y)));
+            masks.Add((new(MathF.Floor(a.X), MathF.Floor(a.Y), MathF.Ceiling(b.X), MathF.Ceiling(b.Y)), false));
     }
 
     // Subtract each covering rectangle. The output is disjoint, so translucent
     // lines never get drawn twice at the seams of overlapping game windows.
-    private bool Cut(Vector4 rect, bool reserveZoomButtons)
+    private bool Subtract(Vector4 mask, Vector3 disk)
     {
-        visible.Clear();
-        visible.Add(rect);
-        for (var i = reserveZoomButtons ? 0 : zoomMasks; i < masks.Count; i++)
+        next.Clear();
+        foreach (var r in visible)
         {
-            var mask = masks[i];
-            if (mask.X >= rect.Z || mask.Z <= rect.X || mask.Y >= rect.W || mask.W <= rect.Y) continue;
-            next.Clear();
-            foreach (var r in visible)
-            {
-                var x = Math.Max(r.X, mask.X);
-                var y = Math.Max(r.Y, mask.Y);
-                var z = Math.Min(r.Z, mask.Z);
-                var w = Math.Min(r.W, mask.W);
-                if (x >= z || y >= w) { next.Add(r); continue; }
-                if (r.Y < y) next.Add(new(r.X, r.Y, r.Z, y));
-                if (w < r.W) next.Add(new(r.X, w, r.Z, r.W));
-                if (r.X < x) next.Add(new(r.X, y, x, w));
-                if (z < r.Z) next.Add(new(z, y, r.Z, w));
-            }
-            // Fall back to the native image for a fully hidden or highly fragmented disk.
-            if (next.Count is 0 or > 32)
-            {
-                FullyCovered = next.Count == 0;
-                SkipReason = next.Count == 0 ? "上层控件完全覆盖" : "遮挡区域过于分散";
-                return false;
-            }
-            (visible, next) = (next, visible);
+            var x = Math.Max(r.X, mask.X);
+            var y = Math.Max(r.Y, mask.Y);
+            var z = Math.Min(r.Z, mask.Z);
+            var w = Math.Min(r.W, mask.W);
+            if (x >= z || y >= w) { next.Add(r); continue; }
+            if (r.Y < y) next.Add(new(r.X, r.Y, r.Z, y));
+            if (w < r.W) next.Add(new(r.X, w, r.Z, r.W));
+            if (r.X < x) next.Add(new(r.X, y, x, w));
+            if (z < r.Z) next.Add(new(z, y, r.Z, w));
         }
-        return true;
+        if (disk.Z > 0)
+        {
+            // A cut along the rim creates many strips on its far side that
+            // contain no map pixels. Don't count or replay those draw calls.
+            var center = new Vector2(disk.X, disk.Y);
+            for (var i = next.Count - 1; i >= 0; --i)
+            {
+                var r = next[i];
+                var near = Vector2.Clamp(center, new(r.X, r.Y), new(r.Z, r.W));
+                if (Vector2.DistanceSquared(near, center) >= disk.Z * disk.Z) next.RemoveAt(i);
+            }
+        }
+        (visible, next) = (next, visible);
+        return visible.Count is > 0 and <= 32;
     }
 
-    internal bool Begin(ImDrawListPtr draw, Vector2 min, Vector2 max, bool reserveZoomButtons = true)
+    private bool CutCommand(Vector4 rect, Vector4 bounds, Vector3 disk, int step)
+    {
+        var center = new Vector2(bounds.X + bounds.Z, bounds.Y + bounds.W) * .5f;
+        var radius = (bounds.Z - bounds.X) * .5f;
+        var map = new Vector2(disk.X, disk.Y);
+        if (disk.Z > 0 && Vector2.DistanceSquared(center, map) >= (disk.Z + radius) * (disk.Z + radius))
+            return true;
+        // Quantize at pixel centers and merge equal adjacent scan lines. Ignore
+        // the transparent corners of the circular map before spending scissors.
+        var startY = MathF.Ceiling(Math.Max(rect.Y, bounds.Y) - .5f);
+        var endY = MathF.Ceiling(Math.Min(rect.W, bounds.W) - .5f);
+        Vector4 band = default;
+        for (var y = startY; y < endY; y += step)
+        {
+            var bottom = Math.Min(y + step, endY);
+            var dy = (y + bottom) * .5f - center.Y;
+            var half = MathF.Sqrt(Math.Max(0, radius * radius - dy * dy));
+            var x = MathF.Ceiling(center.X - half - .5f);
+            var right = MathF.Ceiling(center.X + half - .5f);
+            if (x >= right || x >= rect.Z || right <= rect.X) continue;
+            if (disk.Z > 0)
+            {
+                var nearest = Vector2.Clamp(map, new(x + .5f, y + .5f), new(right - .5f, bottom - .5f));
+                if (Vector2.DistanceSquared(nearest, map) > disk.Z * disk.Z) continue;
+            }
+            if (band.X == x && band.Z == right && band.W == y) band.W = bottom;
+            else
+            {
+                if (band.Z > band.X && !Subtract(band, disk)) return false;
+                band = new(x, y, right, bottom);
+            }
+        }
+        return band.Z <= band.X || Subtract(band, disk);
+    }
+
+    private bool Cut(Vector4 rect, bool reserveZoomButtons, Vector3 disk)
+    {
+        // A single rim normally needs only a handful of pixel-exact cuts.
+        // Coarsen only round buttons if several overlap the same square.
+        for (var step = 1; ; step *= 2)
+        {
+            visible.Clear();
+            visible.Add(rect);
+            var round = false;
+            for (var i = reserveZoomButtons ? 0 : zoomMasks; i < masks.Count; i++)
+            {
+                var (mask, command) = masks[i];
+                if (mask.X >= rect.Z || mask.Z <= rect.X || mask.Y >= rect.W || mask.W <= rect.Y) continue;
+                round |= command;
+                if (!(command ? CutCommand(rect, mask, disk, step) : Subtract(mask, disk))) break;
+            }
+            if (visible.Count is > 0 and <= 32) return true;
+            if (visible.Count == 0 || !round || step >= 16) break;
+        }
+        FullyCovered = visible.Count == 0;
+        SkipReason = FullyCovered ? "上层控件完全覆盖" : "遮挡区域过于分散";
+        return false;
+    }
+
+    internal bool Begin(ImDrawListPtr draw, Vector2 min, Vector2 max, bool reserveZoomButtons = true) =>
+        BeginClip(draw, min, max, reserveZoomButtons, default);
+
+    internal bool BeginDisk(ImDrawListPtr draw, Vector2 center, float radius) =>
+        BeginClip(draw, center - new Vector2(radius), center + new Vector2(radius), false, new(center, radius));
+
+    private bool BeginClip(ImDrawListPtr draw, Vector2 min, Vector2 max, bool reserveZoomButtons, Vector3 disk)
     {
         var limit = draw.CmdHeader.ClipRect;
         min = Vector2.Max(min, new(limit.X, limit.Y));
@@ -429,7 +515,7 @@ internal sealed class PvpMiniLayers
             SkipReason = "超出当前绘制区域";
             return false;
         }
-        if (!Cut(new(min, max.X, max.Y), reserveZoomButtons)) return false;
+        if (!Cut(new(min, max.X, max.Y), reserveZoomButtons, disk)) return false;
         // Even a single partial scissor must not shift the camera of the
         // large map or the radar. Keep the full projection until submission.
         if (visible.Count == 1 && visible[0] == new Vector4(min, max.X, max.Y))

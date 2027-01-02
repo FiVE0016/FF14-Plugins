@@ -1,4 +1,5 @@
 using System.Numerics;
+using LocalToolkit.Styling;
 using Dalamud.Bindings.ImGui;
 
 namespace LocalToolkit;
@@ -32,7 +33,7 @@ internal static class MemoryHelpTopics
 internal static partial class ToolboxHelp
 {
     internal static float InlineWidth => ImGui.GetStyle().ItemSpacing.X + ButtonWidth;
-    private static float ButtonWidth => ImGui.CalcTextSize("?").X + 2 * ImGui.GetStyle().FramePadding.X;
+    private static float ButtonWidth => SuiteUi.HelpWidth;
 
     internal static void SameLineIfFits(float width)
     {
@@ -46,11 +47,10 @@ internal static partial class ToolboxHelp
     {
         ToolboxUi.Reveal(topic);
         const string popup = "##ToolboxFeatureHelp";
-        SameLineIfFits(ButtonWidth);
         ImGui.PushID(topic.Title);
         try
         {
-            if (ImGui.SmallButton("?"))
+            if (SuiteUi.HelpButton())
                 ImGui.OpenPopup(popup);
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip($"查看「{topic.Title}」的用途和操作步骤");

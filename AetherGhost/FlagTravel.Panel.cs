@@ -87,7 +87,7 @@ internal sealed partial class FlagTravel
     internal void DrawToggle()
     {
         if (ImGui.Button(Busy ? "停止前往旗标###AGFlag" : "前往旗标###AGFlag")) ToggleFlag(true);
-        Hint("面板、热键栏和 /agflag 共用旗标行程。再次按下可停止，等待恢复时也有效。\n手动移动后自动续行。/agflag stop 只停止，不会启动。");
+        Hint("面板、热键栏和 /agflag 共用旗标行程。再次按下可停止，等待恢复时也有效。\n手动移动后自动续行。/agflag stop 只停止，不会启动。\n已潜水时仅用 SPARROW 前往同区同层旗标，不传送。");
         ImGui.TextWrapped(Status);
     }
 
@@ -100,11 +100,14 @@ internal sealed partial class FlagTravel
         try
         {
             var autoMount = prefs.Current.FlagAutoMount;
-            if (ImGui.Checkbox("SPARROW 长途自动骑乘", ref autoMount)) Save(c => c.FlagAutoMount = autoMount);
-            Hint("同区或水晶传送落地后，距离旗标超过 35 米时按偏好召唤一次。\n关闭后仍可沿用当前坐骑。通过步行出口换区时沿用地面路线。");
+            if (ImGui.Checkbox("自动骑乘", ref autoMount)) Save(c => c.FlagAutoMount = autoMount);
+            Hint("可飞区域不限制距离。只能走地面时，超过 35 米才召唤坐骑。\n关闭后仍可沿用当前坐骑。通过步行出口换区时沿用地面路线。");
             var flight = prefs.Current.FlagFlight;
-            if (ImGui.Checkbox("SPARROW 允许飞行", ref flight)) Save(c => c.FlagFlight = flight);
-            Hint("已骑乘且在可飞区域时，远距离优先飞行。骑乘失败或无法起飞时尝试地面路线。\n已在空中时可直接飞往同区旗标。抵达后保留坐骑，请自行着陆。");
+            if (ImGui.Checkbox("可飞时优先飞行", ref flight)) Save(c => c.FlagFlight = flight);
+            Hint("按角色当前飞行权限自动起飞，近距离也适用。无法起飞时尝试地面路线。\n抵达后会先核实安全落脚点，再尝试降落。");
+            var dismount = prefs.Current.FlagDismount;
+            if (ImGui.Checkbox("抵达旗标后下马", ref dismount)) Save(c => c.FlagDismount = dismount);
+            Hint("仅在确认落地后下马。未启用时保留坐骑。");
             ImGui.SetNextItemWidth(width);
             MountPicker(prefs.Current.FlagMount);
             Hint("已骑乘时沿用当前坐骑，跨区传送前请先下马。\n可搜索并指定已解锁坐骑。SPARROW 自动选择或指定坐骑未解锁时使用游戏坐骑轮盘。\n若使用 MTR，自动选择沿用该插件的设置。");
@@ -123,7 +126,7 @@ internal sealed partial class FlagTravel
                 }
                 finally { ImGui.EndCombo(); }
             }
-            Hint("优先使用 SPARROW。寻路失败或不可用时可改用探路者，由它选择坐骑和限制传送费。组队或不许付款时不调用探路者。\nSPARROW 按跨区次数和目的地距离估算耗时。最低费用先找免费路线，必要时仍会花钱。\n不许付款只允许免费路线，包含零报价的普通大水晶。组队时不发起大水晶传送。");
+            Hint("优先使用 SPARROW，比较直达与都市、住宅区的免费小水晶路线。组队前往旗标时也可使用普通大水晶，同区队友可能收到游戏邀请，自行决定是否接受。\n寻路失败或不可用时可改用探路者。不许付款时不调用探路者。\n最低费用优先免费路线，必要时仍会花钱。不许付款只允许免费路线，包含零报价的普通大水晶。");
         }
         finally { ImGui.EndDisabled(); }
         if (saveIssue != null) ImGui.TextWrapped(saveIssue);

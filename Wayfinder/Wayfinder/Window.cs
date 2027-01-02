@@ -7,10 +7,10 @@ namespace Wayfinder;
 
 public sealed partial class Plugin
 {
-    private static Vector4 Gold => UiPaint.Color(UiPart.Title, new(.92f, .88f, .99f, 1));
+    private static Vector4 Gold => SuiteColors.Title;
     private static Vector4 Teal => UiPaint.Color(UiPart.Accent, new(.54f, .84f, .89f, 1));
-    private static Vector4 Violet => UiPaint.Color(UiPart.Accent, new(.78f, .69f, 1f, 1));
-    private static Vector4 Quiet => UiPaint.Color(UiPart.Muted, new(.71f, .70f, .79f, 1));
+    private static Vector4 Violet => WindowColors.Accent;
+    private static Vector4 Quiet => SuiteColors.Muted;
     private static Vector4 Warning => UiPaint.Color(UiPart.Text, new(1, .68f, .51f, 1));
     private static string ModeName(RouteMode m) => m switch
     { RouteMode.Continuous => "连续执行", RouteMode.OneStep => "单步执行", _ => "仅带路" };
@@ -33,17 +33,10 @@ public sealed partial class Plugin
         return places[id] = string.IsNullOrWhiteSpace(text) ? $"区域 {id}" : text;
     }
 
-    private static void Help(string text)
+    private static void Help(string text) => SuiteUi.Help(text);
+
+    private static void WrappedTip(string text)
     {
-        ImGui.SameLine();
-        var em = ImGui.GetFontSize();
-        var pos = ImGui.GetCursorScreenPos();
-        var size = new Vector2(em * 1.38f, em * 1.04f);
-        var draw = ImGui.GetWindowDrawList();
-        draw.AddRectFilled(pos, pos + size, UiPaint.Ink(UiPart.Button, 0xCC372C34), em * .16f);
-        Caption(pos + size * .5f, "?", LightInk, .5f);
-        ImGui.Dummy(size);
-        if (!ImGui.IsItemHovered()) return;
         ImGui.BeginTooltip();
         ImGui.PushTextWrapPos(20 * ImGui.GetFontSize());
         try { ImGui.TextUnformatted(text); }
@@ -73,13 +66,8 @@ public sealed partial class Plugin
         }
         var em = ImGui.GetFontSize();
         using var appearance = new UiPaint.Scope(options.UiColors, 0, colorEditor);
-        foreach (var (slot, color) in Palette) ImGui.PushStyleColor(slot, UiPaint.Tint(slot, color));
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, em * .27f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(.52f * em, .41f * em));
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, em * .18f);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.7f * em, .66f * em));
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, 1f);
+        using var palette = new SuiteColors.Palette(WindowColors);
+        using var style = new SuiteUi.Style(em);
         try
         {
             var owned = false;
@@ -93,7 +81,12 @@ public sealed partial class Plugin
                 finally { owned = FinishWindow(); }
                 if (!open) HideWindow();
             }
-            if (recordsOpen) owned |= DrawRecords(em);
+            if (recordsOpen)
+            {
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.73f * em));
+                try { owned |= DrawRecords(em); }
+                finally { ImGui.PopStyleVar(); }
+            }
             dialog?.CaptureMouse(owned || ImGui.GetIO().WantCaptureMouse);
             if (owned && !captured)
             {
@@ -109,8 +102,6 @@ public sealed partial class Plugin
         }
         finally
         {
-            ImGui.PopStyleVar(6);
-            ImGui.PopStyleColor(Palette.Length);
             // Switching pages or closing the settings window can skip the input's deactivation frame.
             if (!readingSpeedActive || !open || page != View.Settings) CommitReadingSpeed();
             if (deliveryPriceDraft != null && (!drewDeliveryPrice || !open || page != View.Settings))
@@ -135,20 +126,25 @@ public sealed partial class Plugin
     {
         var wide = width > 36 * em;
         var start = ImGui.GetCursorScreenPos().Y;
-        if (MapActive || BatchActive) QueueLine(em, width);
-        var reserve = Executing || page == View.Map ? 2.75f * em : page == View.Quests ? 6.8f * em : 0;
-        var h = Math.Max(em * 6, height - (ImGui.GetCursorScreenPos().Y - start) - reserve);
+        if (MapActive || BatchActive) QueueLine(width);
+        // Anchor the controls to the panel, independently of the scroll panes.
+        // One line of status, two action rows when idle, just Stop when running.
+        var gap = ImGui.GetStyle().ItemSpacing;
+        var reserve = Executing || page == View.Map ? 2.1f * em + gap.Y :
+            page == View.Quests ? ImGui.GetTextLineHeight() + 4.15f * em + 3 * gap.Y : 0;
+        var h = MathF.Max(1, MathF.Floor(start + height - ImGui.GetCursorScreenPos().Y - reserve));
         if (page != View.Quests)
         {
             ImGui.BeginChild(page switch
             {
                 View.Settings => "##settings", View.All => "##allQuests",
-                View.Map => "##mapQuests", _ => "##manual"
-            }, new Vector2(width,h), true, page == View.Settings ? ImGuiWindowFlags.None : CatalogFixed);
+                View.Map => "##mapQuests", View.Records => "##recordsPage", _ => "##manual"
+            }, new Vector2(width,h), true, page is View.Settings or View.Records ? ImGuiWindowFlags.None : CatalogFixed);
             try
             {
                 if (page == View.Manual) GuideTabs.Draw(ref manualTab, guide, Features, ReleaseHistory);
                 else if (page == View.Settings) SettingsPage(em);
+                else if (page == View.Records) EventList();
                 else if (page is View.Map or View.All) CatalogPage(page == View.Map, em);
             }
             finally { ImGui.EndChild(); }
@@ -164,6 +160,8 @@ public sealed partial class Plugin
         {
             var draw = ImGui.GetWindowDrawList();
             var a = ImGui.GetCursorScreenPos();
+            // Match the pixel origin of the adjacent ImGui child windows.
+            a.Y = MathF.Floor(a.Y);
             var b = a + new Vector2(width, h);
             var rounding = ImGui.GetStyle().ChildRounding;
             draw.AddRectFilled(a, b, ImGui.GetColorU32(ImGuiCol.ChildBg), rounding);
@@ -184,30 +182,22 @@ public sealed partial class Plugin
                     try { Journal(); } finally { ImGui.EndCombo(); }
                 }
             }
-            Details();
+            ImGui.PushTextWrapPos(0);
+            try { Details(); }
+            finally { ImGui.PopTextWrapPos(); }
         }
         finally { ImGui.EndChild(); }
         if (Executing) StopButton(em, width);
         else
         {
-            var reason = Footer(wide);
-            var max = width;
-            var label = reason;
-            if (ImGui.CalcTextSize(label).X > max)
-            {
-                var len = Math.Clamp((int)(max / em) - 1, 1, label.Length);
-                label = label[..len] + "…";
-            }
-            ImGui.TextColored(selected == null || context != "" ? Gold : Quiet, label);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip(reason);
-
-            var cell = (max - 2 * ImGui.GetStyle().ItemSpacing.X) / 3;
+            StatusLine(Footer(wide), width, selected == null || context != "" ? Gold : Quiet);
+            var cell = MathF.Floor((width - 2 * gap.X) / 3);
             RunButton(RouteMode.Lead, cell, em);
             ImGui.SameLine();
             RunButton(RouteMode.OneStep, cell, em);
             ImGui.SameLine();
-            ImGui.PushStyleColor(ImGuiCol.Button, UiPaint.Color(UiPart.Button, new(.32f,.21f,.54f,1)));
-            try { RunButton(RouteMode.Continuous, cell, em); }
+            ImGui.PushStyleColor(ImGuiCol.Button, WindowColors.Selected);
+            try { RunButton(RouteMode.Continuous, width - 2 * (cell + gap.X), em); }
             finally { ImGui.PopStyleColor(); }
 
             ImGui.BeginDisabled(!journal.Any(Matches));
@@ -216,7 +206,7 @@ public sealed partial class Plugin
                 if (ImGui.Button("自动完成列表内所有任务", new Vector2(width, 2.05f * em))) StartBatch();
             }
             finally { ImGui.EndDisabled(); }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("按当前搜索结果依次连续执行，沿用传送、费用与交付设置。暂时做不了的保留在日志里。");
+            if (ImGui.IsItemHovered()) WrappedTip("按当前搜索结果依次连续执行，沿用传送、费用与交付设置。暂时做不了的保留在日志里。");
             ImGui.SetNextWindowSizeConstraints(new Vector2(15 * em, 5 * em), new Vector2(23 * em, 17 * em));
             if (ImGui.BeginPopup("##pickQuest"))
             {
@@ -228,6 +218,21 @@ public sealed partial class Plugin
                 finally { ImGui.EndPopup(); }
             }
         }
+    }
+
+    private static void StatusLine(string text, float width, Vector4 ink)
+    {
+        var split = text.IndexOf('\n');
+        var line = split < 0 ? text : text[..split];
+        if (ImGui.CalcTextSize(line).X > width)
+        {
+            var end = Math.Clamp((int)(width / ImGui.GetFontSize()), 1, line.Length);
+            while (end > 0 && ImGui.CalcTextSize(line[..end] + "…").X > width) --end;
+            if (end > 0 && char.IsHighSurrogate(line[end - 1])) --end;
+            line = line[..end] + "…";
+        }
+        ImGui.TextColored(ink, line);
+        if (ImGui.IsItemHovered()) WrappedTip(text);
     }
 
     private string Footer(bool wide)
@@ -276,7 +281,7 @@ public sealed partial class Plugin
                 RouteMode.OneStep => "确认一次任务进度变化后停止。",
                 _ => "逐步执行当前任务。只有地点可信时先到标记处，等进度更新后继续。",
             };
-        ImGui.SetTooltip(message);
+        WrappedTip(message);
     }
 
     private void Journal(bool search = true)
@@ -305,9 +310,9 @@ public sealed partial class Plugin
                     {
                         var min = ImGui.GetItemRectMin();
                         var max = ImGui.GetItemRectMax();
-                        ImGui.GetWindowDrawList().AddLine(min, new(min.X, max.Y), UiPaint.Ink(UiPart.Accent, 0xFFFEB3C3), 3);
+                        ImGui.GetWindowDrawList().AddLine(min, new(min.X, max.Y), AccentInk, 3);
                     }
-                    if (ImGui.IsItemHovered()) ImGui.SetTooltip($"{q.Name}  ·  {q.Id}");
+                    if (ImGui.IsItemHovered()) WrappedTip($"{q.Name}  ·  {q.Id}");
                 }
                 finally { ImGui.PopID(); }
             }
@@ -384,18 +389,21 @@ public sealed partial class Plugin
     {
         Section("任务与执行");
         ImGui.TextWrapped("已接任务支持按搜索结果批量执行。「当前地图」按接取地统计，自动执行覆盖整张地图，不受浏览筛选影响。");
+        ImGui.TextWrapped("点任务名查看前置，点「展开」逐项查看受阻后续。可以只前往发放人，也可让罗盘完成前置并继续目标。确认图标、任务和发放人都匹配后才会接取。切换职业与清图时追溯外地前置需在设置中分别开启。「统计」可查看各资料片、地图、分类和上轮清图结果。副本解锁入口按现场标记单列。开启「自动处理副本解锁菜单」后清图会一并处理，不会报名。");
         ImGui.TextWrapped("选择一项已接任务，查看地点和判断依据。「仅带路」到达后停止，「单步执行」推进一次任务进度，「连续执行」可自动接续后续任务。");
         Section("导航与交通");
-        ImGui.TextWrapped("查看任务、在目标旁交互无需寻路插件。前往任务地点、接取任务和野外追击优先使用 SPARROW，跨区结合游戏交通。SPARROW 不可用或路线失败时，适合的路段可改用探路者。委托探路者跨区需允许传送和付费且未组队。手动取消时不切换导航。");
-        ImGui.TextWrapped("同区可骑乘、飞行或走免费都市传送网。跨区会核对费用、队伍、直达水晶和可用出口。特殊水域、渡船和驿站受当前导航能力与地图限制。野外遇敌和任务战斗可在设置中分别开关。");
+        ImGui.TextWrapped("查看任务、在目标旁交互无需寻路插件。前往任务地点、接取任务和野外追击优先使用 SPARROW，跨区结合游戏交通。SPARROW 不可用或路线失败时，适合的路段可改用探路者。委托探路者跨区需允许传送和付费。手动取消时不切换导航。");
+        ImGui.TextWrapped("同区可骑乘、飞行或走免费都市传送网。跨区会核对费用、直达水晶和可用出口。组队时也可自己传送，队友可自行决定是否接受邀请。特殊水域、渡船和驿站受当前导航能力与地图限制。野外遇敌和任务战斗可在设置中分别开关。");
         Section("执行记录与停止");
-        ImGui.TextWrapped($"点击左下角「执行记录」、顶栏时钟按钮或输入 {ChatCommand} records 切换记录小窗。可单独保留小窗查看最近 100 条记录，点击「铺满」扩展到整个游戏区域，再点「还原」回到原位。");
+        ImGui.TextWrapped($"点击左下角「执行记录」、顶栏时钟或输入 {ChatCommand} records，查看最近 100 条记录。默认在主窗口内显示，再次点击或输入同一命令返回原页面。在「设置」开启「执行记录使用独立窗口」后，可单独开关、拖动、铺满或还原记录窗口。");
         ImGui.TextWrapped("进度以游戏任务日志为准。接取后默认自动连续执行，可在设置中关闭。" + StopHelp + "已提交的操作仍可能完成。");
         ImGui.TextWrapped($"{ChatCommand} 打开任务，{ChatCommand} guide 新手教程，{ChatCommand} settings 打开设置，{ChatCommand} stop 停止。");
     }
 
     private static void ReleaseHistory()
     {
+        Section("1.0.0.115   ·   执行记录");
+        ImGui.TextWrapped("执行记录默认在主窗口显示。可在设置中改为独立窗口，两种模式共用记录，切换不影响任务。");
         Section("1.0.0.103   ·   阅读速度");
         ImGui.TextWrapped("自动翻页阅读速度仍会即时生效，松开滑块或结束数字输入后只保存一次。执行任务期间也能调整。");
         Section("1.0.0.102   ·   采购单价");
@@ -448,7 +456,7 @@ public sealed partial class Plugin
                     }
                     finally { ImGui.EndCombo(); }
                 }
-                Help("最短耗时优先直达水晶，再看可用交通。最低费用优先免费，可支付时再比较费用。禁止付费只用零金币水晶或免费通道，禁用付费驿站和渡船。前两项可能直接扣费。组队时不用大水晶传送。");
+                Help("最短耗时优先直达水晶，再看可用交通。最低费用优先免费，可支付时再比较费用。禁止付费只用零金币水晶或免费通道，禁用付费驿站和渡船。前两项可能直接扣费。组队时也可使用大水晶，游戏可能向队友发送邀请。");
             }
             finally { ImGui.EndDisabled(); }
         }
@@ -496,7 +504,8 @@ public sealed partial class Plugin
         if (!Persist(updated)) return;
         if (old.AutoUnlockDuties != updated.AutoUnlockDuties) dialog?.CancelUnlocks();
         if (old.FreeEnabled && !updated.FreeEnabled) dialog?.Free.Reset();
-        else if (old.FreeAdvance != updated.FreeAdvance || old.FreeChoices != updated.FreeChoices ||
+        else if (old.SkipDialogue != updated.SkipDialogue || old.FreeAdvance != updated.FreeAdvance ||
+            old.FreeChoices != updated.FreeChoices ||
             old.AnswerStyle != updated.AnswerStyle) dialog?.Free.Pause();
         if (!options.StartOnAccept) acceptance.CancelStart();
         run.CrossZones = options.CrossZones;

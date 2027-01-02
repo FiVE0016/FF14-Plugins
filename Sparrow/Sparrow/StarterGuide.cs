@@ -262,7 +262,10 @@ internal static class GuideTabs
                     case 2: history(); break;
                     case 3: if(thanks!=null) thanks(); else CompanionPlugins.Draw(true); break;
                     case 4: CompanionPlugins.Draw(); break;
-                    default: features(); break;
+                    default:
+                        CompanionPlugins.CompatibilityWarning();
+                        features();
+                        break;
                 }
             }
             finally { ImGui.EndChild(); ImGui.PopID(); }

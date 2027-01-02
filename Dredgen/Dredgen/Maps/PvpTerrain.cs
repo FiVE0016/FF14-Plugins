@@ -14,6 +14,7 @@ internal sealed partial class PvpTerrain
     private readonly record struct Strip(Kind Type, int Height, Vector2 Low, Vector2 High, Vector2[] Points);
     private readonly Strip[][] detail;
     private readonly long vectorBytes;
+    internal float CrystalDiameter { get; private init; }
     // One UI writer. Publish a new, small index only on a first visit to a
     // sheet; the sampler can safely inspect completed tasks without a lock.
     private static Dictionary<string, Task<PvpTerrain?>> Pending = new(StringComparer.Ordinal);
@@ -46,10 +47,12 @@ internal sealed partial class PvpTerrain
         using var compressed = typeof(PvpTerrain).Assembly.GetManifestResourceStream(sheet.Vectors!)
             ?? throw new InvalidDataException(sheet.Code);
         using var stream = new GZipStream(compressed, CompressionMode.Decompress);
-        return Decode(stream);
+        return DecodeVectors(stream, sheet.IsCrystal ? sheet.Center : null);
     }
 
-    internal static PvpTerrain Decode(Stream stream)
+    internal static PvpTerrain Decode(Stream stream) => DecodeVectors(stream, null);
+
+    private static PvpTerrain DecodeVectors(Stream stream, Vector2? crystalCenter)
     {
         using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
         if (reader.ReadUInt32() != 0x50414D44 || reader.ReadInt32() != 1)
@@ -58,6 +61,7 @@ internal sealed partial class PvpTerrain
         if (count is < 1 or > 100_000) throw new InvalidDataException("Invalid DMAP path count");
         var paths = new List<Strip>(count);
         var remaining = 1_000_000;
+        var radiusSquared = 0f;
         for (var i = 0; i < count; ++i)
         {
             var kind = (Kind)reader.ReadByte();
@@ -68,8 +72,13 @@ internal sealed partial class PvpTerrain
             var data = new Vector2[n];
             stream.ReadExactly(MemoryMarshal.AsBytes(data.AsSpan()));
             foreach (var point in data)
+            {
                 if (!(MathF.Abs(point.X) < 4096 && MathF.Abs(point.Y) < 4096))
                     throw new InvalidDataException("Invalid DMAP coordinate");
+                // Measure the unsimplified arena once, around the same pivot used for rotation.
+                if (crystalCenter is { } center)
+                    radiusSquared = MathF.Max(radiusSquared, Vector2.DistanceSquared(point, center));
+            }
             // Preserve the shared endpoint when splitting a long border into cullable sections.
             for (var j = 0; j < n - 1; j += MaxChunk - 1)
             {
@@ -86,7 +95,7 @@ internal sealed partial class PvpTerrain
             }
         }
         if (paths.Count == 0 || stream.ReadByte() != -1) throw new InvalidDataException("Invalid DMAP length");
-        return new(paths);
+        return new(paths) { CrystalDiameter = 2 * MathF.Sqrt(radiusSquared) };
     }
 
     private PvpTerrain(List<Strip> raw)

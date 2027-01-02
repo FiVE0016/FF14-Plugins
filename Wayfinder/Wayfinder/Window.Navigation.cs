@@ -10,86 +10,97 @@ public sealed partial class Plugin
         MapActive && !BatchActive ? (following != null ? "后续任务" : "地图任务") :
         BatchActive && !run.Active ? "批量执行" : Stage(run.State);
 
-    private static bool RailLayout(float width, float height, float em) =>
-        width >= 46 * em && height >= 26 * em;
-
-    private static float RailWidth(float width, float em) =>
-        MathF.Round(Math.Clamp(width * .198f, em * 12.8f, em * 15.8f));
-
-    // Keep navigation, header and footer in the same root window as before.
-    // The scroll owners, layout storage keys and popup parents stay unchanged.
+    // Keep the existing child IDs and popup owners so selection, scroll and
+    // the independent records window survive size and page changes.
     private void Contents(float em)
     {
         var root = ImGuiP.GetCurrentWindow();
-        var origin = ImGui.GetCursorScreenPos();
-        var available = ImGui.GetContentRegionAvail();
         var pad = ImGui.GetStyle().WindowPadding;
-        var outer = origin - pad;
-        var full = available + pad * 2;
-        var rail = RailLayout(full.X, full.Y, em);
-        var railWidth = rail ? RailWidth(full.X, em) : 0;
-        var left = outer.X + railWidth;
-        var extent = full.X - railWidth;
-        var inset = Math.Clamp(extent * .027f, em * .7f, em * 1.7f);
-        var rowHeight = Math.Max(ImGui.GetFrameHeight() + .72f * em, 2.36f * em);
-        var bar = rail ? Math.Max(rowHeight, Math.Clamp(full.Y * .072f, 2.85f * em, 3.45f * em))
-            : Math.Max(rowHeight, 2.55f * em);
-        var heading = rail ? Math.Clamp(full.Y * .076f, 2.35f * em, 3.45f * em) : 2.14f * em;
-        var foot = full.Y >= 28 * em ? 2.2f * em : 0;
-        if (rail) DrawRail(outer, new(railWidth, full.Y), em);
-        var top = new Vector2(left, outer.Y);
-        Toolbar(top, extent, bar, inset, em, rail);
+        var outer = ImGui.GetCursorScreenPos() - pad;
+        var full = ImGui.GetContentRegionAvail() + pad * 2;
+        var wide = SuiteUi.Wide(full, em);
+        var rail = wide ? SuiteUi.RailWidth(full.X, em) : 0;
+        var top = outer + new Vector2(rail, 0);
+        var extent = full.X - rail;
+        var layout = SuiteUi.Measure(top, new(extent, full.Y), em, wide);
+        if (wide) DrawRail(outer, new(rail, full.Y), em);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.73f * em));
+        try { Toolbar(top, extent, layout, em, wide); }
+        finally { ImGui.PopStyleVar(); }
         if (!open) return;
-        var row = new Vector2(left + inset, outer.Y + bar);
-        var width = extent - 2 * inset;
-        if (rail) PageHeading(new(left, row.Y), extent, heading, inset, em);
-        else CompactTabs(row, width, heading, em);
+        if (wide)
+        {
+            var (_, title, hint, _) = Pages[(int)page];
+            var art = UiPaint.Ink(UiPart.Decoration, (AccentInk & 0xffffff) | 0xd6000000);
+            SuiteUi.Heading(new(top.X, top.Y + layout.Bar), extent, layout.Heading, layout.Inset, em,
+                title, hint, AccentInk, TitleInk, MutedInk, art, DrawContours);
+        }
         if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered() &&
-            ImGui.IsMouseHoveringRect(top, top + new Vector2(extent, bar + heading)) &&
+            ImGui.IsMouseHoveringRect(top, top + new Vector2(extent, layout.Bar + layout.Heading)) &&
             (root.Flags & ImGuiWindowFlags.NoMove) == 0)
             ImGuiP.StartMouseMovingWindow(root);
 
-        var bottom = outer.Y + full.Y - foot;
-        if (foot > 0)
-        {
-            var pen = ImGui.GetWindowDrawList();
-            pen.AddLine(new(left, bottom), new(left + extent, bottom), RuleInk);
-            var mid = bottom + foot * .5f;
-            var eye = new Vector2(row.X + .42f * em, mid);
-            var offset = new Vector2(.42f * em, 0);
-            var lift = new Vector2(.19f, .34f) * em;
-            var color = Executing ? AccentInk : MutedInk;
-            pen.AddBezierCubic(eye - offset, eye - lift, eye + new Vector2(lift.X, -lift.Y), eye + offset, color, 1.2f);
-            pen.AddBezierCubic(eye + offset, eye + lift, eye - new Vector2(lift.X, -lift.Y), eye - offset, color, 1.2f);
-            pen.AddCircle(eye, .13f * em, color, 14, 1.2f);
-            var text = $"已接 {journal.Length} 项";
-            var region = catalogArea == 0 ? "" : Region(catalogArea);
-            var command = alias ? "/wf" : "/wayfinder";
-            var divider = row.X + width - ImGui.CalcTextSize(command).X - em * .85f;
-            Caption(new(row.X + width, mid), command, LightInk, 1);
-            pen.AddLine(new(divider, mid - .4f * em), new(divider, mid + .4f * em), RuleInk);
-            if (region.Length > 0 && ImGui.CalcTextSize(region).X + ImGui.CalcTextSize(text).X < divider - row.X - 5 * em)
-                text += "    ·    " + region;
-            Caption(new(row.X + 1.42f * em, mid), text, LightInk);
-        }
-        var body = Pixel(row + new Vector2(0, heading + (rail ? .12f : .56f) * em));
-        ImGui.SetCursorScreenPos(body);
+        ImGui.SetCursorScreenPos(layout.Content);
         ImGui.BeginGroup();
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.9f * em, full.Y < 28 * em ? .66f * em : .9f * em));
-        try { PageBody(em, width, bottom - body.Y - .58f * em); }
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, SuiteUi.PanelPadding(em));
+        try { PageBody(em, layout.Area.X, layout.Area.Y); }
         finally { ImGui.PopStyleVar(); ImGui.EndGroup(); }
+        DrawFooter(layout, em, wide);
     }
+
+    private void DrawFooter(SuiteUi.Layout layout, float em, bool wide)
+    {
+        var pen = ImGui.GetWindowDrawList();
+        var footer = SuiteUi.DrawFooter(layout, em, RuleInk);
+        var mid = footer.Mid;
+        var eye = footer.Icon;
+        var stroke = SuiteUi.IconStroke(em);
+        var offset = new Vector2(.42f * em, 0);
+        var lift = new Vector2(.19f, .34f) * em;
+        var color = Executing ? AccentInk : MutedInk;
+        pen.AddBezierCubic(eye - offset, eye - lift, eye + new Vector2(lift.X, -lift.Y), eye + offset, color, stroke);
+        pen.AddBezierCubic(eye + offset, eye + lift, eye - new Vector2(lift.X, -lift.Y), eye - offset, color, stroke);
+        pen.AddCircle(eye, .13f * em, color, 14, stroke);
+        var text = $"已接 {journal.Length} 项";
+        var region = catalogArea == 0 ? "" : Region(catalogArea);
+        var right = footer.Right;
+        var divider = right - ImGui.CalcTextSize(ChatCommand).X - em * .85f;
+        Caption(new(right, mid), ChatCommand, LightInk, 1);
+        pen.AddLine(new(divider, mid - .4f * em), new(divider, mid + .4f * em), RuleInk);
+        if (region.Length > 0 && ImGui.CalcTextSize(region).X + ImGui.CalcTextSize(text).X < divider - eye.X - 5 * em)
+            text += "    ·    " + region;
+        footer.Status(text, LightInk, divider - .84f * em, wide ? null : BuildLabel, MutedInk);
+        if (!wide && ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(footer.Start, new(divider, footer.Bottom)))
+            ImGui.SetTooltip(text + "\n" + BuildLabel);
+    }
+
+    private void SelectPage(View target)
+    {
+        if (target == View.Records) OpenRecordsPage();
+        else if (target == View.Manual) OpenManual();
+        else page = target;
+    }
+
+    private static string? GroupLabel(View target) => target switch
+    {
+        View.Quests => "任务",
+        View.Settings => "工具与帮助",
+        _ => null
+    };
 
     private void DrawRail(Vector2 pos, Vector2 size, float em)
     {
         var draw = ImGui.GetWindowDrawList();
         var bottom = pos + size;
-        var left = pos.X + em * .64f;
-        var right = bottom.X - em * .64f;
-        var compact = size.Y < 30 * em;
-        var brand = Math.Clamp(size.Y * .117f, 2.6f * em, 5.3f * em);
+        // Records has its own fixed rail shortcut. Only the compact page menu needs another row.
+        var railPages = Pages.AsSpan(0, (int)View.Records);
+        var nav = SuiteUi.Rail(size.Y, em, 2, railPages.Length);
+        var left = pos.X + nav.Pad;
+        var right = bottom.X - nav.Pad;
+        var compact = nav.Compact;
+        var brand = nav.Brand;
         var mid = pos.Y + .5f * brand;
-        draw.AddRectFilled(pos, bottom, UiPaint.Ink(UiPart.Rail, 0xF6050403));
+        draw.AddRectFilled(pos, bottom, UiPaint.Pack(SuiteColors.Rail));
         draw.AddRectFilledMultiColor(pos, pos + new Vector2(size.X, brand),
             UiPaint.Ink(UiPart.Decoration, 0x56502840), UiPaint.Ink(UiPart.Decoration, 0x30442236), 0, 0);
         draw.AddLine(new(bottom.X - 1, pos.Y), bottom - Vector2.UnitX, RuleInk);
@@ -99,19 +110,17 @@ public sealed partial class Plugin
         var start = left + iconSize + .6f * em;
         Caption(new(start, mid - (compact ? 0 : .61f * em)), "WAYFINDER", TitleInk);
         if (!compact)
-            Caption(new(start, mid + .65f * em), "任务导航", UiPaint.Ink(UiPart.Muted, 0xFFFFCCDF));
+            Caption(new(start, mid + .65f * em), "任务导航", MutedInk);
         var cursor = pos.Y + brand + .13f * em;
-        var section = compact ? .38f * em : Math.Min(em * 2.14f, size.Y * .046f);
-        var foot = (compact ? 3f : 5.35f) * em;
-        var slot = Math.Min(3.42f * em, (size.Y - brand - 2 * section - foot) / Pages.Length);
-        foreach (var (target, label, _, number) in Pages)
+        var section = nav.Section;
+        var slot = nav.Row;
+        foreach (var (target, label, _, number) in railPages)
         {
-            if (target is View.Quests or View.Settings)
+            if (GroupLabel(target) is { } group)
             {
-                var axis = cursor + section * .54f;
+                var axis = MathF.Round(cursor + section * .54f);
                 if (!compact)
                 {
-                    var group = target == View.Quests ? "任务" : "工具与帮助";
                     Caption(new(left + .65f * em, axis), group, MutedInk);
                     draw.AddLine(new(left + ImGui.CalcTextSize(group).X + 1.33f * em, axis),
                         new(right - .56f * em, axis), RuleInk);
@@ -123,77 +132,58 @@ public sealed partial class Plugin
             var lo = new Vector2(left, cursor);
             var hi = new Vector2(right, cursor + slot * .91f);
             ImGui.SetCursorScreenPos(lo);
-            if (ImGui.InvisibleButton("##view" + number, hi - lo))
-            {
-                if (target == View.Manual) OpenManual();
-                else page = target;
-            }
-            var hover = ImGui.IsItemHovered() || ImGui.IsItemFocused();
+            if (ImGui.InvisibleButton("##view" + number, hi - lo)) SelectPage(target);
+            var hover = SuiteUi.Highlighted();
             var active = page == target;
-            var center = (lo.Y + hi.Y) * .5f;
-            if (active || hover)
-                draw.AddRectFilled(lo, hi, active ? SelectedInk : HoverInk, .24f * em);
-            if (active)
-                draw.AddRectFilled(new(left, center - slot * .28f), new(left + .19f * em, center + slot * .28f), AccentInk, .1f * em);
-            Mark(target, new(left + 1.3f * em, center), 1.12f * em, active ? AccentInk : hover ? TitleInk : LightInk);
-            var labelX = left + 2.49f * em;
-            var numberX = right - .38f * em - ImGui.CalcTextSize(number).X;
-            Caption(new(labelX, center), label, active || hover ? TitleInk : LightInk);
-            if (labelX + ImGui.CalcTextSize(label).X + .32f * em <= numberX)
-                Caption(new(numberX, center), number, active ? TitleInk : MutedInk);
+            var center = SuiteUi.NavRow(lo, hi, em, label, number, active, hover,
+                WindowColors, AccentInk, LightInk, TitleInk, MutedInk);
+            Mark(target, center, 1.12f * em, active ? AccentInk : hover ? TitleInk : LightInk);
             cursor += slot;
         }
-        var quick = Pixel(new(left, bottom.Y - foot + .35f * em));
-        var sizeQuick = new Vector2(right - left, (compact ? 1.85f : 2.16f) * em);
-        draw.AddLine(new(left, bottom.Y - foot), new(right, bottom.Y - foot), RuleInk);
-        ImGui.SetCursorScreenPos(quick);
-        if (ImGui.InvisibleButton("##recordsWindow", sizeQuick)) ToggleRecords();
-        var hovered = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-        var tint = recordsOpen ? AccentInk : hovered ? TitleInk : LightInk;
-        draw.AddRectFilled(quick, quick + sizeQuick, hovered ? HoverInk : UiPaint.Ink(UiPart.Button, 0xB7332A27), .22f * em);
-        draw.AddRect(quick, quick + sizeQuick, recordsOpen ? AccentInk : RuleInk, .22f * em);
-        var centerQuick = quick + sizeQuick * .5f;
-        var textWidth = ImGui.CalcTextSize("执行记录").X;
-        ClockIcon(centerQuick - Vector2.UnitX * (.24f * em + .5f * textWidth), em, tint);
-        Caption(centerQuick + Vector2.UnitX * (.76f * em), "执行记录", tint, .5f);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip($"切换执行记录小窗  {ChatCommand} records");
-        if (!compact) Caption(new(left + .55f * em, bottom.Y - .97f * em), BuildLabel, MutedInk);
+        var (quick, sizeQuick) = SuiteUi.DrawRailFooter(pos, size, nav, em, BuildLabel, RuleInk, MutedInk);
+        if (SuiteUi.Shortcut("##recordsWindow", quick, sizeQuick)) ToggleRecords();
+        var hovered = SuiteUi.Highlighted();
+        var showing = ShowingRecords;
+        var tint = showing || hovered ? TitleInk : LightInk;
+        var iconCenter = SuiteUi.ShortcutLabel(quick, sizeQuick, em, "执行记录",
+            WindowColors.ControlFill(showing, hovered, SuiteColors.Button), showing ? AccentInk : RuleInk, tint);
+        ClockIcon(iconCenter, em, showing ? AccentInk : tint);
+        var hint = RecordsHint;
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(hint);
+        SuiteUi.Help(hint);
     }
 
-    private void CompactTabs(Vector2 pos, float width, float height, float em)
+    private void PageMenu(float width)
     {
-        var draw = ImGui.GetWindowDrawList();
-        var tabs = Pages.AsSpan();
-        var step = width / tabs.Length;
-        foreach (var (target, label, _, number) in tabs)
+        ImGui.SetNextItemWidth(width);
+        if (!ImGui.BeginCombo("##sections", Pages[(int)page].Label, ImGuiComboFlags.HeightLarge)) return;
+        try
         {
-            var lo = Pixel(pos + new Vector2(step * (int)target, 0));
-            var hi = Pixel(pos + new Vector2(step * ((int)target + 1), height));
-            ImGui.SetCursorScreenPos(lo);
-            if (ImGui.InvisibleButton("##view" + number, hi - lo))
+            foreach (var (target, label, _, number) in Pages)
             {
-                if (target == View.Manual) OpenManual();
-                else page = target;
+                if (target == View.Records && options.SeparateRecordsWindow) continue;
+                if (GroupLabel(target) is { } group)
+                {
+                    if (target != View.Quests) ImGui.Separator();
+                    ImGui.TextDisabled(group);
+                }
+                var selected = target == page;
+                if (ImGui.Selectable($"{number}  {label}", selected)) SelectPage(target);
+                if (selected) ImGui.SetItemDefaultFocus();
             }
-            var active = page == target;
-            if (active || ImGui.IsItemHovered())
-                draw.AddRectFilled(lo, hi, active ? SelectedInk : HoverInk, .2f * em);
-            var title = step < 4.5f * em ? target switch
-            {
-                View.Quests => "已接", View.All => "全部", View.Map => "地图", View.Manual => "说明", _ => label
-            } : label;
-            Caption((lo + hi) * .5f, title, active ? AccentInk : LightInk, .5f);
-            if (active) draw.AddLine(new(lo.X, hi.Y), hi, AccentInk, 2);
         }
+        finally { ImGui.EndCombo(); }
     }
 
-    private void Toolbar(Vector2 top, float extent, float height, float inset, float em, bool rail)
+    private void Toolbar(Vector2 top, float extent, SuiteUi.Layout layout, float em, bool rail)
     {
         var draw = ImGui.GetWindowDrawList();
-        var mid = top.Y + height * .5f;
+        var mid = layout.FirstY;
+        var height = layout.Bar;
+        var inset = layout.Inset;
         var left = top.X + inset;
         var right = top.X + extent - inset;
-        draw.AddRectFilled(top, top + new Vector2(extent, height), UiPaint.Ink(UiPart.Header, 0x5713100E));
+        draw.AddRectFilled(top, top + new Vector2(extent, height), SuiteColors.Header);
         draw.AddLine(new(top.X, top.Y + height - 1), top + new Vector2(extent, height - 1), RuleInk);
         if (rail)
         {
@@ -206,7 +196,7 @@ public sealed partial class Plugin
         var state = StatusLabel;
         Caption(new(left, mid), state, Executing ? UiPaint.Ink(UiPart.Accent, 0xFFE7D98D) : LightInk);
         left += ImGui.CalcTextSize(state).X + .75f * em;
-        var slot = rail ? Math.Clamp(extent * .05f, em * 2.02f, em * 2.55f) : 1.74f * em;
+        var slot = layout.Slot;
         var close = new Vector2(right - slot * .5f, mid);
         bool Tool(string id, Vector2 center, string hint, bool active = false)
         {
@@ -214,33 +204,40 @@ public sealed partial class Plugin
             var clicked = ImGui.InvisibleButton(id, new Vector2(1.74f * em));
             if (ImGui.IsItemHovered() && ImGui.IsMouseHoveringRect(ImGui.GetItemRectMin(), ImGui.GetItemRectMax()))
                 ImGui.SetTooltip(hint);
-            if (active || ImGui.IsItemHovered() || ImGui.IsItemFocused())
+            if (active || SuiteUi.Highlighted())
                 draw.AddRectFilled(center - new Vector2(.83f * em), center + new Vector2(.83f * em),
-                    active ? SelectedInk : HoverInk, .21f * em);
+                    WindowColors.ControlFill(active, SuiteUi.Highlighted()), .21f * em);
             return clicked;
         }
         if (Tool("##closeWayfinder", close, "关闭 WAYFINDER")) open = false;
+        var stroke = SuiteUi.IconStroke(em);
         var cross = new Vector2(.315f * em);
         var ink = ImGui.IsItemHovered() ? TitleInk : LightInk;
-        draw.AddLine(close - cross, close + cross, ink, 1.35f);
+        draw.AddLine(close - cross, close + cross, ink, stroke);
         cross.X *= -1;
-        draw.AddLine(close - cross, close + cross, ink, 1.35f);
+        draw.AddLine(close - cross, close + cross, ink, stroke);
         right -= slot;
         draw.AddLine(new(right, mid - .6f * em), new(right, mid + .6f * em), RuleInk);
         right -= .28f * em;
-        if (rail)
-        {
-            var at = new Vector2(right - slot * .5f, mid);
-            if (Tool("##settingsShortcut", at, "设置", page == View.Settings)) page = View.Settings;
-            Gear(at, 1.08f * em, page == View.Settings ? AccentInk : ImGui.IsItemHovered() ? TitleInk : LightInk);
-            right -= slot;
-        }
-        var records = new Vector2(right - slot * .5f, mid);
-        if (Tool("##logShortcut", records, "切换执行记录小窗", recordsOpen)) ToggleRecords();
-        ClockIcon(records, 1.08f * em, recordsOpen ? AccentInk : ImGui.IsItemHovered() ? TitleInk : LightInk);
+        var at = new Vector2(right - slot * .5f, mid);
+        if (Tool("##settingsShortcut", at, "设置", page == View.Settings)) page = View.Settings;
+        Gear(at, 1.08f * em, page == View.Settings ? AccentInk : ImGui.IsItemHovered() ? TitleInk : LightInk);
         right -= slot;
-        right -= .38f * em;
-        var searchWidth = Math.Min(17f * em, right - left);
+        var records = new Vector2(right - slot * .5f, mid);
+        if (Tool("##logShortcut", records, RecordsHint, ShowingRecords)) ToggleRecords();
+        ClockIcon(records, 1.08f * em, ShowingRecords ? AccentInk : ImGui.IsItemHovered() ? TitleInk : LightInk);
+        right -= slot + .38f * em;
+        if (!rail)
+        {
+            mid = layout.MidY;
+            left = top.X + inset;
+            right = top.X + extent - inset;
+            var menuWidth = Math.Min(9.6f * em, .45f * (right - left));
+            ImGui.SetCursorScreenPos(Pixel(new(left, mid - ImGui.GetFrameHeight() * .5f)));
+            PageMenu(menuWidth);
+            left += menuWidth + .42f * em;
+        }
+        var searchWidth = rail ? Math.Min(17f * em, right - left) : right - left;
         if (searchWidth > 6 * em)
         {
             var start = right - searchWidth;
@@ -266,45 +263,16 @@ public sealed partial class Plugin
                     {
                         view.Text = term;
                         view.Restart();
-                        if (page is View.Settings or View.Manual) page = View.All;
+                        if (page is View.Settings or View.Manual or View.Records) page = View.All;
                     }
                 }
             }
             finally { ImGui.PopStyleVar(); }
             var border = ImGui.IsItemActive() ? AccentInk : RuleInk;
             draw.AddRect(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), border, .24f * em);
-            draw.AddCircle(a, em * .285f, MutedInk, 18, 1.2f);
-            draw.AddLine(a + new Vector2(.21f * em), a + new Vector2(.48f * em), MutedInk, 1.2f);
+            draw.AddCircle(a, em * .285f, MutedInk, 18, stroke);
+            draw.AddLine(a + new Vector2(.21f * em), a + new Vector2(.48f * em), MutedInk, stroke);
         }
-    }
-
-    private void PageHeading(Vector2 start, float width, float height, float pad, float em)
-    {
-        var draw = ImGui.GetWindowDrawList();
-        var (_, title, hint, _) = Pages[(int)page];
-        var end = start + new Vector2(width, height);
-        var text = start + new Vector2(pad + .65f * em, .5f * height);
-        var left = text.X + ImGui.CalcTextSize(title).X + 1.28f * em;
-        var subWidth = ImGui.CalcTextSize(hint).X;
-        var showSub = left + subWidth <= end.X - pad;
-        var patternX = Math.Max(left + (showSub ? subWidth : 0) + em, start.X + width * .55f);
-        draw.PushClipRect(start, end, true);
-        try
-        {
-            var tint = UiPaint.Ink(UiPart.Decoration, (AccentInk & 0xFFFFFF) | 0xD6000000);
-            draw.AddRectFilledMultiColor(start, end, 0, WithOpacity(tint, .19f), 0, 0);
-            if (end.X - patternX >= 3 * em)
-                DrawContours(new(patternX, start.Y), end, tint);
-            draw.AddRectFilled(new(start.X + pad, text.Y - .5f * em),
-                new(start.X + pad + .17f * em, text.Y + .5f * em), AccentInk);
-            Caption(text, title, TitleInk);
-            if (showSub)
-            {
-                draw.AddCircleFilled(new(left - .62f * em, text.Y), .085f * em, AccentInk, 8);
-                Caption(new(left, text.Y), hint, MutedInk);
-            }
-        }
-        finally { draw.PopClipRect(); }
     }
 
     private static uint WithOpacity(uint color, float fraction) =>

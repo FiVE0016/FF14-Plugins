@@ -26,19 +26,21 @@ internal sealed partial class DredgenWindow
                 Save(c => c.InterfaceTheme = chosen);
             }
             var hovered = PointerOverItem();
-            var hover = hovered || ImGui.IsItemFocused();
+            var hover = hovered || (ImGui.IsItemFocused() && !ImGui.GetCurrentContext().NavDisableHighlight);
             if (hovered) ImGui.SetTooltip(style.Name + "  ·  " + style.Legend);
             // Preview each saved theme without adding other themes' samples
             // to the active editor. Keep the labels readable even if hidden in the live UI.
             var saved = preferences.Current.UiColors;
-            uint Preview(UiPart part, uint fallback) => saved.GetValueOrDefault(UiPaint.Key(i, part), DredgenTheme.Ink(fallback));
-            var edge = Preview(UiPart.Accent, style.Accent);
-            draw.AddRectFilled(start, end, Preview(UiPart.Window, style.Base), .2f * em);
+            uint Preview(UiPart part, ImGuiCol slot) =>
+                saved.GetValueOrDefault(UiPaint.Key(i, part), UiPaint.Pack(style.Colors.Tint(slot)));
+            var edge = Preview(UiPart.Accent, ImGuiCol.CheckMark);
+            draw.AddRectFilled(start, end, Preview(UiPart.Window, ImGuiCol.WindowBg), .2f * em);
             Pattern(i, start + new Vector2(2), end - new Vector2(2, 1.76f * em), saved);
-            draw.AddRectFilled(new(start.X + 2, end.Y - 1.76f * em), end - new Vector2(2),
-                DredgenTheme.Ink(active ? style.Pressed : hover ? style.Hover : style.Panel));
-            Text(new(start.X + size.X * .5f, end.Y - .92f * em), style.Name, DredgenTheme.Ink(style.Text), center: true);
-            draw.AddRect(start, end, active || hover ? edge : DredgenTheme.Ink(style.Border), .2f * em);
+            var fill = active ? Preview(UiPart.Selected, ImGuiCol.TabActive) :
+                hover ? Preview(UiPart.Hover, ImGuiCol.ButtonHovered) : Preview(UiPart.Panel, ImGuiCol.ChildBg);
+            draw.AddRectFilled(new(start.X + 2, end.Y - 1.76f * em), end - new Vector2(2), fill);
+            Text(new(start.X + size.X * .5f, end.Y - .92f * em), style.Name, Preview(UiPart.Text, ImGuiCol.Text), center: true);
+            draw.AddRect(start, end, active || hover ? edge : Preview(UiPart.Border, ImGuiCol.Border), .2f * em);
             if (active)
                 draw.AddRectFilled(new(start.X + 2, end.Y - 3), new(end.X - 2, end.Y), edge);
         }
@@ -153,7 +155,7 @@ internal sealed partial class DredgenWindow
                     for (int i = 0; i < ContourSamples; i++) p[i] = new(a.X + w * i / (ContourSamples - 1), a.Y + h * Contours[j][i]);
                     draw.AddPolyline(ref p[0], p.Length, j % 4 == 0 ? accent : faint, ImDrawFlags.None, 1f);
                 }
-                draw.AddCircleFilled(mid, diameter * .47f, DredgenTheme.Ink(style.Base, 216 * (tone >> 24) / 255), 48);
+                draw.AddCircleFilled(mid, diameter * .47f, DredgenTheme.Ink(0x030405, 216 * (tone >> 24) / 255), 48);
             }
             else
             {

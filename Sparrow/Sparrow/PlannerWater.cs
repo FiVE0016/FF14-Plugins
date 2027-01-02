@@ -8,7 +8,8 @@ internal sealed partial class RouteSession
     private IEnumerator<byte>? crossing;
     private bool checkedWater,jumpEntry;
     private Vector3 lastSurvey;
-    private Vector3? entry;
+    private Vector3? entry,entryAhead;
+    private float wadeLeft;
     private Vector3 entryLip,entryFirst,entryDirection;
     private float entryDepth;
     private long entryAt;
@@ -43,7 +44,7 @@ internal sealed partial class RouteSession
         crossing?.Dispose();
         crossing=null;
         checkedWater=checkInlet=jumpEntry=false;
-        entry=null;
+        entry=entryAhead=null;
         swimPlan=null;
     }
 
@@ -87,6 +88,9 @@ internal sealed partial class RouteSession
                 DropArea();
                 planner=ahead=null;
                 entryAt=now;
+                wadeLeft=Terrain.EntryStride*Terrain.AdditionalStrides;
+                entryAhead=!jumpEntry && swimPlan is {Path.Count:>0, Surface:{} surface} &&
+                    !surface.Bank(swimPlan.Path[0]) ? swimPlan.Path[0] : null;
                 Path=[start];
                 index=0;
                 level=false;
@@ -97,6 +101,27 @@ internal sealed partial class RouteSession
         }
         if(done) Status="检查水域和对岸落脚点";
         return done;
+    }
+
+    private bool AdvanceShallows(Terrain dry,Vector3 here,Vector3 target,Vector3 waypoint,IRisk risk,out Vector3 next)
+    {
+        next=default;
+        var segment=Flat(waypoint-target);
+        float distance=segment.Length();
+        float limit=Math.Min(wadeLeft,distance)+.001f;
+        if(!(limit>=Terrain.EntryStride)) return false;
+        entryAudit.BeginEntry(here);
+        if(!dry.EntryLane(here,target,segment/distance,entryAudit,out next))
+        {
+            ReportBank(entryAudit,"浅滩衔接受阻");
+            return false;
+        }
+        entryAudit.Clear();
+        float advance=Vector3.Distance(target,next);
+        if(!(advance<=limit && risk.Cost(here,next)<=.001f && planningCost.Cost(here,next)<=.001f))
+            return false;
+        wadeLeft-=advance;
+        return true;
     }
 
     internal bool AllowWaterEntry { get; set; }
@@ -115,6 +140,29 @@ internal sealed partial class RouteSession
         {
             StartDrop(here,target,now);
             return true;
+        }
+        // On a shallow approach the actor can reach the guide's XZ while
+        // still standing above the paired swim layer. Never infer Swimming
+        // from proximity. Follow only the prechecked first water segment.
+        if(entryAhead is {} waypoint && now-entryAt>=180 &&
+            here.Y-target.Y is >.08f and <.72f && Flat(here-target).LengthSquared()<.25f*.25f)
+        {
+            if(AdvanceShallows(dry,here,target,waypoint,risk,out var next))
+            {
+                entry=target=next;
+                Path=[next];
+                // The old swim plan starts behind us. Once the game confirms
+                // swimming, replan at the actual transition without backtracking.
+                swimPlan=null;
+                Observe("入口仍在浅滩，沿已核实泳道向前衔接");
+            }
+            else
+            {
+                obstacles?.Report(origin,target,Obstruction.WaterEntry,now);
+                Observe("浅滩前方没有可核实的泳道，重新选路",true);
+                Refresh(here,risk,now);
+                return true;
+            }
         }
         Status="进入已核实的泳道";
         Aim=target;

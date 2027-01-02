@@ -9,24 +9,26 @@ internal sealed class OfferReviews
 {
     private readonly Dictionary<uint, (string Reason, bool Absent)> rejected = [];
     internal void Clear() => rejected.Clear();
-    internal void Record(uint id, string reason) => rejected[id] = (reason, false);
+    internal void Record(uint id, string reason, bool markerAbsent = false) => rejected[id] = (reason, markerAbsent);
 
     internal CatalogQuest Apply(CatalogQuest item, uint icon, bool fieldVisible = true)
     {
         if (!rejected.TryGetValue(item.Id, out var prior)) return item;
-        if (item.Completed || item.Accepted || fieldVisible && prior.Absent && item.CanOffer)
+        if (item.Completed || item.Accepted || fieldVisible && prior.Absent && item.CanOffer && item.MarkerConfirmed &&
+            item.MatchesOfferIcon(icon))
         {
             rejected.Remove(item.Id);
             return item;
         }
-        if (fieldVisible && (icon != item.AvailableIcon || icon == 0)) rejected[item.Id] = (prior.Reason, true);
-        return item.OfferCandidate ? item with { CanOffer = false, PendingOffer = true, Reason = prior.Reason } : item;
+        if (fieldVisible && !item.MatchesOfferIcon(icon)) rejected[item.Id] = (prior.Reason, true);
+        return item.OfferCandidate ? item with
+            { CanOffer = false, MarkerConfirmed = false, PendingOffer = true, Reason = prior.Reason } : item;
     }
 }
 
 // A plan always belongs to the character and issuing territory selected at
 // the click. The local catalogue may change when the character travels.
-internal sealed class MapSweep(ulong owner, ushort area)
+internal sealed partial class MapSweep(ulong owner, ushort area)
 {
     internal ulong Owner { get; } = owner;
     internal ushort Area { get; } = area;
@@ -42,7 +44,8 @@ internal sealed class MapSweep(ulong owner, ushort area)
     {
         confirmed.Clear();
         foreach (var q in rows)
-            if (q.Territory == Area && q.CanOffer && !q.Completed && !q.Accepted) confirmed.Add(q.Id);
+            if (q.Territory == Area && q.CanOffer && q.MarkerConfirmed && !q.Completed && !q.Accepted)
+                confirmed.Add(q.Id);
     }
     // A missing offer is not a failed accepted quest. Let the next snapshot
     // pick it up only if confirmed again, or if it reached the journal.
@@ -99,7 +102,7 @@ internal sealed class MapSweep(ulong owner, ushort area)
     // Re-open only this sweep's unfinished work. An absent catalogue entry
     // never counts as completion, and a completed repeatable stays handled.
     internal bool Revisit(CatalogQuest[] rows, QuestEntry[] journal, Func<uint, bool> completed, long now = 0,
-        ushort current = 0)
+        ushort current = 0, bool external = false)
     {
         var retry = false;
         foreach (var id in failed.ToArray())
@@ -112,7 +115,7 @@ internal sealed class MapSweep(ulong owner, ushort area)
             }
             if (shelved.Contains(id)) continue;
             var stage = journal.FirstOrDefault(item => item.Id == id)?.Sequence ?? 0;
-            if (stage == 0 && !registered.Contains(id) && current == Area &&
+            if (stage == 0 && !registered.Contains(id) && (current == Area || external) &&
                 rows.Any(q => q.Id == id && !q.CanOffer && !q.Accepted))
             {
                 Withdraw(id);
@@ -120,7 +123,7 @@ internal sealed class MapSweep(ulong owner, ushort area)
             }
             if (retries.TryGetValue(id, out var wait) && stage == wait.Stage && now < wait.Until) continue;
             if (stage == 0 &&
-                (registered.Contains(id) || !rows.Any(r => r.Id == id && r.Territory == Area &&
+                (registered.Contains(id) || !rows.Any(r => r.Id == id && (r.Territory == Area || external) &&
                     !r.Completed && (r.CanOffer || current != Area && r.PendingOffer && confirmed.Contains(id)) &&
                     !r.Accepted && r.Issuer != 0 &&
                     r.Position != default && Expedition.Valid(r.Position)))) continue;
@@ -137,11 +140,12 @@ internal sealed class MapSweep(ulong owner, ushort area)
     {
         // Re-evaluate prerequisites after every round, including newly
         // unlocked follow-ups. Never pick up a completed repeatable again.
-        return rows.Where(q => q.Territory == Area && Area != 0 &&
+        return rows.Where(q => q.Territory == Area && Area != 0 && Eligible(q) &&
                 (q.CanOffer || current != Area && q.PendingOffer && confirmed.Contains(q.Id)) && !q.Accepted &&
                 !q.Completed && !handled.Contains(q.Id) && !registered.Contains(q.Id) && !attempted.Contains(q.Id) &&
                 !journal.Any(j => j.Id == q.Id) && q.Issuer != 0 && q.Position != default && Expedition.Valid(q.Position))
-            .OrderBy(q => current == Area ? Vector3.DistanceSquared(player, q.Position) : 0)
+            .OrderByDescending(q => q.MarkerConfirmed || current != Area && confirmed.Contains(q.Id))
+            .ThenBy(q => current == Area ? Vector3.DistanceSquared(player, q.Position) : 0)
             .ThenBy(q => q.Level).ThenBy(q => q.Id).FirstOrDefault();
     }
 }
@@ -251,10 +255,11 @@ internal sealed class OfferSession(CatalogQuest entry, Objective issuer, long no
     internal bool Matches(string title, uint native) =>
         (native == 0 || native == Quest.Id) && OfferMenu.Title(title) is { Length: > 0 } display &&
         display == OfferMenu.Title(Quest.Name);
-    internal bool Ready(string kind, int hash, long tick)
+    internal bool Ready(string kind, int hash, long tick, bool rapid = false)
     {
         if (Yielded || Submitted || kind == "menu" && Selected || kind == "talk" && hash == lastPage) return false;
         if (candidate != (kind, hash)) { since = tick; candidate = (kind, hash); return false; }
+        if (rapid && kind == "talk") return QuestInteraction.Stable(true, tick - since, tick - LastAction);
         return tick - since >= 450 && tick - LastAction >= 600;
     }
     internal OfferAction Sent(OfferAction action, int hash, long tick)

@@ -9,15 +9,17 @@ internal sealed partial class WindowManagerModule
 {
     private long copiedUntil;
 
-    private void DrawToolbar(ImGuiWindowPtr root, Vector2 pos, float width, float height, float pad, float em, bool wide)
+    private void DrawToolbar(ImGuiWindowPtr root, Vector2 pos, float width, in SuiteUi.Layout layout, float em, bool wide)
     {
+        var height = layout.Bar;
+        var pad = layout.Inset;
         var draw = ImGui.GetWindowDrawList();
         var edge = pos + new Vector2(width, height);
-        draw.AddRectFilled(pos, edge, UiPaint.Ink(UiPart.Header, ToolboxUi.Backdrop(0x4013100E)));
+        draw.AddRectFilled(pos, edge, SuiteColors.Header);
         draw.AddLine(new(pos.X, edge.Y - 1), edge - Vector2.UnitY, Line);
-        var first = pos.Y + height * (wide ? .5f : .25f);
-        var mid = wide ? first : pos.Y + height * .75f;
-        var slot = Math.Clamp(width * .05f, em * 2.02f, em * 2.55f);
+        var first = layout.FirstY;
+        var mid = layout.MidY;
+        var slot = layout.Slot;
         var right = edge.X - pad;
         var close = new Vector2(right - slot * .5f, first);
         if (Tool(Glyph.Close, close, em, "关闭主窗口")) open = false;
@@ -116,7 +118,7 @@ internal sealed partial class WindowManagerModule
         var reset = search.Length > 0;
         var back = !reset && trail is { Count: > 0 };
         var icon = right - left > 6 * em;
-        draw.AddRectFilled(a, b, UiPaint.Ink(UiPart.Input, ToolboxUi.Backdrop(0xA234302C)), .24f * em);
+        draw.AddRectFilled(a, b, SuiteColors.Input, .24f * em);
         if (icon)
         {
             if (HitAt("##searchFocus", a, new(1.24f * em, h))) focusSearch = true;
@@ -147,12 +149,13 @@ internal sealed partial class WindowManagerModule
             reset ? "清空搜索" : "返回上一页")) GoBack();
     }
 
-    private void DrawFooter(Vector2 pos, float width, float height, float pad, float em, bool wide)
+    private void DrawFooter(SuiteUi.Layout layout, float em, bool wide)
     {
         var draw = ImGui.GetWindowDrawList();
-        var mid = pos.Y + height * .5f;
-        draw.AddLine(pos, pos + new Vector2(width, 0), Line);
-        var right = pos.X + width - pad;
+        var footer = SuiteUi.DrawFooter(layout, em, Line);
+        var pos = footer.Start;
+        var mid = footer.Mid;
+        var right = footer.Right;
         if (wide)
         {
             var command = "/windowfix";
@@ -180,13 +183,11 @@ internal sealed partial class WindowManagerModule
         }
         var player = Player;
         var status = player.FooterText(ShowCharacterName);
-        if (!wide) status += "    ·    v" + DisplayVersion;
-        Icon(Glyph.Eye, new(pos.X + pad + .42f * em, mid), .9f * em, Muted);
-        var text = new Vector2(pos.X + pad + 1.42f * em, mid);
-        var end = new Vector2(right - em, pos.Y + height);
-        Label(text, status, Text, end.X - text.X);
+        Icon(Glyph.Eye, footer.Icon, .9f * em, Muted);
+        var end = new Vector2(right - em, footer.Bottom);
+        footer.Status(status, Text, end.X, wide ? null : BuildLabel, Muted);
         if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(pos, end))
-            ImGui.SetTooltip(player.LoggedIn ? player.ProfileTooltip(ShowCharacterName) + "\nv" + DisplayVersion : status);
+            ImGui.SetTooltip((player.LoggedIn ? player.ProfileTooltip(ShowCharacterName) : status) + "\n" + BuildLabel);
     }
 
     private static bool PointerOverItem() => ImGui.IsItemHovered() &&
@@ -196,11 +197,11 @@ internal sealed partial class WindowManagerModule
     {
         var hit = HitAt("##" + glyph, center - new Vector2(.87f * em), new Vector2(1.74f * em));
         var hovered = PointerOverItem();
-        var hover = hovered || ImGui.IsItemFocused();
+        var hover = hovered || (ImGui.IsItemFocused() && !ImGui.GetCurrentContext().NavDisableHighlight);
         if (hovered) ImGui.SetTooltip(hint);
         if (hover || active)
             ImGui.GetWindowDrawList().AddRectFilled(center - new Vector2(.83f * em), center + new Vector2(.83f * em),
-                active ? UiPaint.Pack(ToolboxUi.Selected) : Light, .21f * em);
+                ToolboxUi.Colors.ControlFill(active, hover), .21f * em);
         Icon(glyph, center, em * 1.08f, active ? Ice : hover ? White : Text);
         return hit;
     }
@@ -210,7 +211,7 @@ internal sealed partial class WindowManagerModule
     private static void Icon(Glyph glyph, Vector2 center, float size, uint color)
     {
         var d = ImGui.GetWindowDrawList();
-        var stroke = Math.Max(1.15f, size * .078f);
+        var stroke = SuiteUi.IconStroke(ImGui.GetFontSize());
         var unit = size / 24;
         Vector2 P(float x, float y) => center + new Vector2(x - 12, y - 12) * unit;
         void L(float x, float y, float a, float b) => d.AddLine(P(x, y), P(a, b), color, stroke);

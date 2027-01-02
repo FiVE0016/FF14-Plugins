@@ -239,8 +239,8 @@ namespace Wayfinder
             snapshot.CanSubmit(NavigationEngine.Sparrow) || snapshot.CanSubmit(NavigationEngine.Navex) ||
             snapshot.CanSubmit(NavigationEngine.Vnav);
 
-        // This only chooses which planner can examine prices. TravelFares,
-        // party membership and the character-bound quote still gate payment.
+        // This only chooses which planner can examine prices. TravelFares
+        // and the character-bound quote still gate payment.
         internal static bool NativeTransfer(NavigationSnapshot snapshot) =>
             !snapshot.Yield && (snapshot.CanSubmit(NavigationEngine.Sparrow) ||
                 snapshot.Realm.State == NavigationState.Missing);

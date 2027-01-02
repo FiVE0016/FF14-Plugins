@@ -7,9 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Dredgen</AssemblyName>
     <RootNamespace>LocalToolkit</RootNamespace>
-    <Version>1.0.0.102</Version>
-    <AssemblyVersion>1.0.0.102</AssemblyVersion>
-    <FileVersion>1.0.0.102</FileVersion>
+    <Version>1.0.0.110</Version>
+    <AssemblyVersion>1.0.0.110</AssemblyVersion>
+    <FileVersion>1.0.0.110</FileVersion>
     <DefineConstants>$(DefineConstants);JOURNAL</DefineConstants>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
@@ -21,7 +21,7 @@
     <Compile Include="../DalamudRuntime.cs" Link="Shared/DalamudRuntime.cs" />
     <Compile Include="../JourneyJournal.cs" Link="Shared/JourneyJournal.cs" />
     <Compile Include="../PluginActionScope.cs" Link="Shared/PluginActionScope.cs" />
-    <Compile Include="../UiAppearance.cs;../RecommendedPreset.cs;../LicenseAcceptance.cs;../LicenseGate.cs;../NavigationPolicy.cs;../PathfinderTravel.cs;../SparrowNavigation.cs;../NavexNavigation.cs;../VnavNavigation.cs;../RealmNavigation.cs" LinkBase="Shared" />
+    <Compile Include="../UiAppearance.cs;../SuiteUi.cs;../SuiteColors.cs;../RecommendedPreset.cs;../LicenseAcceptance.cs;../LicenseGate.cs;../NavigationPolicy.cs;../PathfinderTravel.cs;../SparrowNavigation.cs;../NavexNavigation.cs;../VnavNavigation.cs;../RealmNavigation.cs" LinkBase="Shared" />
     <EmbeddedResource Include="../LICENSE" LogicalName="LocalToolkit.License" WithCulture="false" />
     <Compile Include="../ConfigStorage*.cs;../ReloadBridge*.cs" LinkBase="Shared" />
     <!-- Compile shared source directly. Neither installed plugin loads its sibling DLL. -->

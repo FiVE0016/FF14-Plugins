@@ -94,10 +94,11 @@ internal sealed partial class BossPositionalGoal
 
         internal string? Block(object hints, object player, FieldInfo forbidMovement, bool meleePreference)
         {
-            if (instance.GetValue(null) is not { } ai || behaviour.GetValue(ai) == null ||
-                !ReferenceEquals(activeHints.GetValue(ai), hints) || config.Current(ai) is not { } settings ||
-                forbidMovement.GetValue(settings) is not false)
-                return "BMR 自动移动未开启或已暂停。";
+            if (instance.GetValue(null) is not { } ai) return "BMR 移动管理器尚未就绪。";
+            if (behaviour.GetValue(ai) == null) return "BMR 自动移动开关已关闭。";
+            if (!ReferenceEquals(activeHints.GetValue(ai), hints) || config.Current(ai) is not { } settings)
+                return "等待 BMR 同步当前战斗与移动设置。";
+            if (forbidMovement.GetValue(settings) is not false) return "BMR 自动移动已开启，移动处于暂停状态。";
             if (config.UsesModules && (fixedSpot!.GetValue(settings) is true ||
                 nearTarget!.GetValue(settings) is true || alwaysPosition!.GetValue(settings) is true))
                 return "让出 BMR 已配置的固定位置、靠近目标或身位安排。";

@@ -9,9 +9,16 @@ internal sealed class AirTransfer(Vector3 goal, float radius)
     internal enum Step { Direct, WalkOut, Approach, Descend, WalkIn }
     internal readonly Vector3 Goal = goal;
     internal readonly float Radius = radius;
+    internal static readonly Vector3 Hover = Vector3.UnitY * 2.2f;
+    internal bool LandAtFlag { get; init; }
+    // The flag ticket retains the ground destination throughout the flight.
+    // Its airborne approach must not be within reach before take-off.
+    internal Vector3 FlightGoal => LandAtFlag ? Goal + Hover : Goal;
+    internal float FlightRadius => LandAtFlag ? .5f : Radius;
     internal Step Stage;
     internal Vector3 Pad;
     internal long Since;
+    internal long? GroundCheckAt;
     internal long WaitingSince { get; set; }
     internal long ProbeAt { get; set; }
     internal bool CheckedDeparture { get; set; }
@@ -52,6 +59,16 @@ internal sealed class AirTransfer(Vector3 goal, float radius)
             return true;
         }
         return false;
+    }
+
+    internal void ApproachFlag(Vector3 foot, long now)
+    {
+        // Walk-out options are never valid landing alternatives.
+        Options = [];
+        Departing = false;
+        Stage = Step.Approach;
+        Pad = foot;
+        Since = now;
     }
 
     internal bool AtPad(Vector3 here) =>

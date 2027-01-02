@@ -11,5 +11,7 @@
     <Compile Include="../../EvadePolicy.cs" Link="EvadePolicy.cs" />
     <Compile Include="../../RaiseFlow.cs" Link="RaiseFlow.cs" />
     <Compile Include="../../DutyCountdownPolicy.cs" Link="DutyCountdownPolicy.cs" />
+    <Compile Include="../../BossDutyMovement.cs" Link="BossDutyMovement.cs" />
+    <Compile Include="../../RevivalWindow.cs" Link="RevivalWindow.cs" />
   </ItemGroup>
 </Project>

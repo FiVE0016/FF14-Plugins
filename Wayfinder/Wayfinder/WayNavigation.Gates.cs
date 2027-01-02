@@ -172,9 +172,9 @@ internal sealed class FieldGates
     }
 
     internal static AetheryteQuote? Via(IEnumerable<AetheryteQuote> quotes, Dictionary<ushort, int> steps,
-        ushort origin, FareMode mode, bool party, bool teleport)
+        ushort origin, FareMode mode, bool teleport)
     {
-        if (!teleport || party || !Enum.IsDefined(mode) || steps.ContainsKey(origin)) return null;
+        if (!teleport || !Enum.IsDefined(mode) || steps.ContainsKey(origin)) return null;
         var eligible = quotes.Where(q => q.Origin == origin && q.Territory != origin &&
             steps.TryGetValue(q.Territory, out var n) && n > 0 && (mode != FareMode.FreeOnly || q.Cost == 0));
         return (mode == FareMode.Cheapest

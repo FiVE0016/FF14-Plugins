@@ -52,12 +52,21 @@ public sealed partial class Plugin
         Persist(updated);
     }
 
+    // Reserve the real label width in both the two-column and single-column views.
+    private static void FieldWidth(string label, float preferred, bool help = true)
+    {
+        var em = ImGui.GetFontSize();
+        var remaining = ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(label).X - ImGui.GetStyle().ItemInnerSpacing.X;
+        if (help) remaining -= 1.38f * em + ImGui.GetStyle().ItemSpacing.X;
+        ImGui.SetNextItemWidth(Math.Clamp(remaining, 5f * em, preferred * em));
+    }
+
     private void SettingsPage(float em)
     {
         // Reading speed applies to the current page and can be edited without
         // changing any permissions or resetting the running interaction.
         var speed = LiveReadingSpeed;
-        ImGui.SetNextItemWidth(em * 9);
+        FieldWidth("自动翻页阅读速度", 9);
         if (ImGui.SliderInt("自动翻页阅读速度", ref speed, QuestInteraction.MinReadingSpeed,
             QuestInteraction.MaxReadingSpeed, "%d 字/秒", ImGuiSliderFlags.AlwaysClamp))
             readingSpeedDraft = speed;
@@ -70,6 +79,9 @@ public sealed partial class Plugin
         (colorEditor ??= new()).Draw(options.UiColors, 0, SaveUiColors);
         ImGui.TextWrapped($"按当前速度，20 字约需 {QuestInteraction.ReadingTime(20, LiveReadingSpeed) / 1000.0:0.#} 秒，" +
             $"40 字约需 {QuestInteraction.ReadingTime(40, LiveReadingSpeed) / 1000.0:0.#} 秒。");
+        var separate = options.SeparateRecordsWindow;
+        if (Switch("执行记录使用独立窗口", ref separate)) SetSeparateRecordsWindow(separate);
+        Help("默认在主窗口查看，再点时钟返回之前的页面。开启后，执行记录可单独拖动、铺满或关闭。切换显示方式会保留记录，任务继续执行。");
         if (Executing) ImGui.TextColored(Warning, "任务执行中，停止后可调整其他设置。");
         if (saveIssue.Length != 0) ImGui.TextColored(Warning, saveIssue);
         ImGui.BeginDisabled(Executing);
@@ -123,7 +135,7 @@ public sealed partial class Plugin
     {
         drewDeliveryPrice = true;
         var text = deliveryPriceDraft ?? options.DeliveryPriceCap.ToString(CultureInfo.InvariantCulture);
-        ImGui.SetNextItemWidth(em * 13);
+        FieldWidth("每件最高价（金币）", 13, help: false);
         if (ImGui.InputText("每件最高价（金币）", ref text, 32,
             ImGuiInputTextFlags.CharsDecimal | ImGuiInputTextFlags.AutoSelectAll))
             deliveryPriceDraft = text;
@@ -169,15 +181,18 @@ public sealed partial class Plugin
         Toggle("自动选择对话选项", options.FreeChoices, static (s,v) => s.FreeChoices = v,
             "独立于翻页。仅自动回答剧情问题，沿用回复偏好。没有剧本时按屏幕顺序选择。不会操作商店、交通、付款和确认窗口。");
         Toggle("自动处理副本解锁菜单", options.AutoUnlockDuties, static (s,v) => s.AutoUnlockDuties = v,
-            "主动与解锁 NPC 或终端交互后，按菜单顺序选择可用且尚未解锁的副本。游戏确认后才继续下一项。不会排本。普通对白翻页和剧情回答由上方两项控制，/wf stop 可停止。");
-        Section("任务对话与剧情");
+            "清图时也会前往已核实的现场解锁入口。与解锁 NPC 或终端交互后，按菜单顺序选择可用且尚未解锁的副本。游戏确认后才继续下一项。不会排本。「自动跳过所有对话」优先快速翻过已核实的解锁对白。关闭时按上方翻页设置处理。只按偏好回答与本次解锁剧本完全匹配的剧情问题。/wf stop 可停止。");
+        Section("任务对话与剧情", "手动处理剧情、交付或行程后，会自动核对任务再继续。批量执行遇到多次尝试仍做不了的任务，会暂放并做下一项。");
         ImGui.BeginDisabled(Executing || acceptance.Active);
+        Toggle("任务需要时自动切换职业", options.QuestJobSwitch, static (s,v) => s.QuestJobSwitch = v,
+            "默认关闭。清图或自动完成前置时，使用已保存、满足等级和条件的套装。正常结束后恢复原套装。手动换装或停止后交还控制。");
+        Toggle("清图时追溯其他地图的前置任务", options.MapPrerequisites, static (s,v) => s.MapPrerequisites = v,
+            "默认关闭。本地可做的任务结束后，按需推进外地前置，再核对原地图。沿用自动换区、传送和费用设置。单独选择目标任务时按该目标追溯。");
         Toggle("暂时跳过发光武器任务", options.SkipWeaponQuests, static (s,v) => s.SkipWeaponQuests = v,
             "跳过古武、黄道、元灵、义军、曼德维尔和幻境武器制作与强化。保留任务与进度，可查看或仅带路。关闭后恢复自动执行。");
         ImGui.EndDisabled();
         Toggle("执行期间自动关闭无关窗口", options.CloseTaskWindows, static (s,v) => s.CloseTaskWindows = v,
             "清理挡路的游戏菜单、无关对话、交易和旧确认框。当前任务的接取、交付、答题与交通窗口仍按原流程处理。");
-        ImGui.TextWrapped("手动处理剧情、交付或行程后，会自动核对任务再继续。批量执行遇到多次尝试仍做不了的任务，会暂放并做下一项。");
         Toggle("过场或界面隐藏时自动处理", options.AutoHandleScenes, static (s,v) => s.AutoHandleScenes = v,
             "主动执行时可从正在播放的过场开始。缺少事件编号也按下方选项处理。界面隐藏时接续可见对白，恢复后重新核对进度。");
         ImGui.TextWrapped(StopHelp);
@@ -192,19 +207,19 @@ public sealed partial class Plugin
         Toggle("接取任务后自动跳过一切", options.SkipOnAccept, static (s,v) => s.SkipOnAccept = v,
             "开启时优先按下方的对话、跳过动画和选项设置处理接取剧情。关闭后可单独使用正常翻页。");
         Toggle("自动进行接取阶段的剧情", options.AdvanceOnAccept, static (s,v) => s.AdvanceOnAccept = v,
-            "默认开启。关闭接取时跳过后，按每页字数留出阅读时间，正常播放动画，选项沿用下方回复偏好。两项都关闭则自行翻页。");
+            "默认开启。关闭接取时跳过后，按阅读速度翻页，正常播放动画。下方的「自动跳过所有对话」优先。想手动翻页，请将三项都关闭。");
         Toggle("自动进行对话", options.Advance, static (s,v) => s.Advance = v,
             "执行任务时，按每页字数和上方阅读速度翻页。关闭后仍会与目标互动。想自己翻页，请同时关闭快速跳过。");
         Toggle("自动跳过所有对话", options.SkipDialogue, static (s,v) => s.SkipDialogue = v,
-            "快速翻过当前任务的普通对白，CG 中的对白交给游戏播放。开启后优先于正常节奏，不代选选项、奖励或确认付款。");
+            "任务接取、执行、清图和副本解锁时，核实归属后快速翻过普通对白，不等阅读时间。无关闲聊仍按日常设置处理。动画、选项、奖励与付费确认不受此开关影响。");
         Toggle("自动跳过所有动画 CG", options.SkipCutscenes, static (s,v) => s.SkipCutscenes = v,
-            "包含首次观看的剧情。只跳过当前任务中游戏允许跳过的片段，不可跳过时等待自然播放。不会处理已有的跳过窗口。");
+            "包含首次观看的剧情。适用于当前任务，以及清图或指定解锁时由 WAYFINDER 选择副本后触发的过场。游戏未提供跳过入口时等待自然播放。不会代答玩家打开的跳过提示。");
         Toggle("自动选择选项", options.SelectOptions, static (s,v) => s.SelectOptions = v,
             "选择唯一同名任务或已核对的剧情回答。依据线索、回复偏好和本轮已尝试的选项作答。任务奖励另由自动交付设置控制。");
         ImGui.BeginDisabled(!options.SelectOptions && !options.FreeChoices);
         try
         {
-            ImGui.SetNextItemWidth(em * 8.7f);
+            FieldWidth("回复偏好", 8.7f);
             if (ImGui.BeginCombo("回复偏好", AnswerStyles[options.AnswerStyle]))
             {
                 try
@@ -228,7 +243,7 @@ public sealed partial class Plugin
             "骑行或飞行中优先继续赶路。击杀后若仍在战斗，继续应战正在攻击自己的敌人。脱战后按最新任务进度恢复行程。");
         Toggle("自动完成野外战斗任务", options.AutoFieldCombat, static (s,v) => s.AutoFieldCombat = v,
             "接近任务要求的战斗地点，核实目标后攻击。仅带路不接管战斗。");
-        ImGui.SetNextItemWidth(em * 14);
+        FieldWidth("野外战斗循环", 14);
         if (ImGui.BeginCombo("野外战斗循环", FieldRotationsList[options.FieldRotationPreference]))
         {
             try
@@ -253,7 +268,7 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(!options.HandIn);
         try
         {
-            ImGui.SetNextItemWidth(em * 12);
+            FieldWidth("奖励偏好", 12);
             if (ImGui.BeginCombo("奖励偏好", RewardPolicies[options.RewardPreference]))
             {
                 try
@@ -312,7 +327,7 @@ public sealed partial class Plugin
 
     private void MountPicker()
     {
-        ImGui.SetNextItemWidth(Math.Min(ImGui.GetFontSize() * 14, ImGui.GetContentRegionAvail().X - ImGui.GetFontSize() * 4.8f));
+        FieldWidth("坐骑", 14);
         if (ImGui.BeginCombo("坐骑", MountLabel(), ImGuiComboFlags.HeightLarge))
         {
             try

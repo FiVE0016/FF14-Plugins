@@ -199,7 +199,11 @@ public sealed partial class Plugin
         }
     }
 
-    private bool VisitAllowed => options.CrossZones && !PartyTravel && !AvoidRebill;
+    private bool VisitAllowed => options.CrossZones && !AvoidRebill && WorldVisitParty.Read(party) != WorldVisitGroup.Local;
+
+    // Pathfinder can leave a party before changing worlds. Use the native
+    // menu for cross-world parties and whenever solo status is uncertain.
+    private bool CanDelegateWorldVisit => WorldVisitParty.Read(party) == WorldVisitGroup.Solo;
 
     private bool EligibleWorld(uint origin, uint candidate)
     {

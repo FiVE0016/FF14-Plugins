@@ -15,13 +15,14 @@ namespace LocalToolkit
         internal enum RideStep { Ground, Mount, Fly, Wait, Stop }
 
         internal static RideStep SelectRide(float distance, bool mounted, bool flying, bool autoMount,
-            bool flight, bool mayMount, bool mayFly)
+            bool flight, bool mayMount, bool mayFly, bool flyOnly = false)
         {
             if (!float.IsFinite(distance) || distance < 0) return RideStep.Stop;
-            if (flying) return mounted && flight && mayFly ? RideStep.Fly : RideStep.Stop;
-            if (distance <= 35) return RideStep.Ground;
-            if (!mounted) return autoMount && mayMount ? RideStep.Mount : RideStep.Ground;
-            return flight && mayFly ? RideStep.Fly : RideStep.Ground;
+            if (flying || flyOnly) return mounted && flight && mayFly ? RideStep.Fly : RideStep.Stop;
+            if (flight && mayFly && mounted) return RideStep.Fly;
+            if (!mounted && autoMount && mayMount && (flight && mayFly || distance > 35))
+                return RideStep.Mount;
+            return RideStep.Ground;
         }
 
         // A fresh controller per flag keeps the one-shot mount receipt scoped
@@ -58,7 +59,7 @@ namespace LocalToolkit
                     owner.prefs.Current.FlagFlight != flight) return RideStep.Stop;
                 var distance = Vector2.Distance(owner.target, new(actor.Position.X, actor.Position.Z));
                 RideStep Choose() => SelectRide(distance, control.Stable, control.Flying,
-                    autoMount, flight, control.MayMount, control.MayFly);
+                    autoMount, flight, control.MayMount, control.MayFly, owner.mode == FlagMode.Fly);
                 if (!control.Pending)
                 {
                     if (control.Transition || initial != control.CurrentMount || control.Mounted && !control.Stable)

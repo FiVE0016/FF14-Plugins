@@ -55,7 +55,174 @@ internal static unsafe class NativeLayerTests
         CheckPanelLayers(check, 1);
         CheckMinimap(check, 0);
         CheckMinimap(check, 1);
+        CheckFieldLabels(check, 0);
+        CheckFieldLabels(check, 1);
+        CheckMinimapTail(check, 0);
+        CheckMinimapTail(check, 1);
         CheckMinimapFrame(check);
+    }
+
+    private static void CheckMinimapTail(Action<bool, string> check, int offset)
+    {
+        var storage = new AtkUnitManager[1];
+        var layers = storage[0].DepthLayers;
+        ref var third = ref layers[3 - offset];
+        ref var normal = ref layers[4 - offset];
+        AtkUnitBase map = default, bar = default, menu = default, front = default, next = default, last = default;
+        map.Id = 1; bar.Id = 2; menu.Id = 3; front.Id = 4; next.Id = 5; last.Id = 6;
+        "_NaviMap\0"u8.CopyTo(map.Name);
+        "_ActionBar\0"u8.CopyTo(bar.Name);
+        "_MainCommand\0"u8.CopyTo(menu.Name);
+        map.Flags198 = bar.Flags198 = menu.Flags198 = 4u << 16;
+        front.Flags198 = next.Flags198 = last.Flags198 = 3u << 16;
+        normal.Entries[0] = &bar;
+        normal.Entries[1] = &map;
+        normal.Entries[2] = &menu;
+        normal.Count = 3;
+        third.Entries[0] = &front;
+        third.Entries[1] = &next;
+        third.Entries[2] = &last;
+        third.Count = 3;
+        var target = new Unit((nint)(&map), 1);
+        var label = $" (depth base {offset})";
+        check(MinimapPlacement(layers, target, 4, false, out var saved, out var place, out var done) && !done &&
+            place.Before.Id == last.Id && MinimapTail.AfterSubmission(layers, target, place) == null,
+            "a requested move alone cannot suppress placement" + label);
+
+        // Simulate the CN result for an accepted move after the last sibling.
+        normal.Entries[1] = &menu;
+        normal.Count = 2;
+        map.Flags198 = 3u << 16;
+        third.Entries[1] = &map;
+        third.Entries[2] = &next;
+        third.Entries[3] = &last;
+        third.Count = 4;
+        var tail = MinimapTail.AfterSubmission(layers, target, place);
+        check(tail != null && tail.Matches(layers, target, 3) &&
+            !AtMinimapEndpoint(layers, target, 3, false) &&
+            MinimapPlacement(layers, target, 3, false, out _, out var retry, out done) && !done && retry == place,
+            "unchanged slot 1 suppresses an identical write without claiming the last slot" + label);
+        check(MinimapTail.AfterSubmission(layers, target, place with { After = place.Before }) == null &&
+            MinimapTail.AfterSubmission(layers, target, place with { Before = default }) == null &&
+            MinimapTail.AfterSubmission(layers, target, place with { Layer = 4 }) == null &&
+            !tail!.Matches(layers, target, 4) && !tail.Matches(layers, target with { Id = 7 }, 3),
+            "only a depth-three tail submission for this exact minimap can be held" + label);
+        check(MinimapPlacement(layers, target, 3, true, out _, out var top, out done) && !done &&
+            top.Layer == layers.Length - 1 + offset &&
+            MinimapRestore(layers, saved, out var restore, out var aligned) && !aligned &&
+            restore.Before.Id == bar.Id && restore.After.Id == menu.Id,
+            "the held layout still permits top and restoration between the original HUD neighbors" + label);
+        third.Entries[0] = &next;
+        third.Entries[2] = &front;
+        check(!tail!.Matches(layers, target, 3), "a sibling reorder invalidates the held position" + label);
+        third.Entries[0] = &front;
+        third.Entries[2] = &next;
+        next.Id++;
+        check(!tail.Matches(layers, target, 3), "recycled siblings trigger a fresh placement" + label);
+        next.Id--;
+        third.Entries[2] = default;
+        check(!tail.Matches(layers, target, 3) && MinimapTail.AfterSubmission(layers, target, place) == null,
+            "a transitional hole never counts as stable" + label);
+        third.Entries[2] = &next;
+        "NamePlate\0"u8.CopyTo(next.Name);
+        check(!tail.Matches(layers, target, 3) && MinimapTail.AfterSubmission(layers, target, place) == null,
+            "even a non-trailing field label prevents holding the layout" + label);
+        next.Name.Clear();
+        "_PopUpText\0"u8.CopyTo(last.Name);
+        check(!tail.Matches(layers, target, 3) && MinimapTail.AfterSubmission(layers, target, place) == null &&
+            MinimapPlacement(layers, target, 3, false, out _, out var anchored, out done) && !done &&
+            anchored.After.Id == last.Id && anchored.Before.Id == next.Id,
+            "a new label anchor resumes placement behind ordinary HUD siblings" + label);
+        last.Name.Clear();
+        third.Count = 2;
+        check(!tail.Matches(layers, target, 3) && MinimapTail.AfterSubmission(layers, target, place) == null &&
+            AtMinimapEndpoint(layers, target, 3, false), "a real tail uses the regular fast path" + label);
+    }
+
+    private static void CheckFieldLabels(Action<bool, string> check, int offset)
+    {
+        var storage = new AtkUnitManager[1];
+        var layers = storage[0].DepthLayers;
+        ref var third = ref layers[3 - offset];
+        ref var normal = ref layers[4 - offset];
+        AtkUnitBase map = default, bar = default, menu = default, name = default, cursor = default, text = default;
+        map.Id = 1; bar.Id = 2; menu.Id = 3; name.Id = 4; cursor.Id = 5; text.Id = 6;
+        map.Flags198 = bar.Flags198 = menu.Flags198 = 4u << 16;
+        name.Flags198 = cursor.Flags198 = text.Flags198 = 3u << 16;
+        "_NaviMap\0"u8.CopyTo(map.Name);
+        "_ActionBar\0"u8.CopyTo(bar.Name);
+        "_MainCommand\0"u8.CopyTo(menu.Name);
+        "NamePlate\0"u8.CopyTo(name.Name);
+        "_TargetCursor\0"u8.CopyTo(cursor.Name);
+        "_PopUpText\0"u8.CopyTo(text.Name);
+        normal.Entries[0] = &bar;
+        normal.Entries[1] = &map;
+        normal.Entries[2] = &menu;
+        normal.Count = 3;
+        third.Entries[0] = &name;
+        third.Entries[1] = &cursor;
+        third.Entries[2] = &text;
+        third.Count = 3;
+        var target = new Unit((nint)(&map), 1);
+        var label = $" (depth base {offset})";
+        check(MinimapPlacement(layers, target, 4, false, out var saved, out var place, out var done) && !done &&
+            place.Layer == 3 && place.Before == default && place.After.Id == name.Id &&
+            saved.OriginalPlace.Before.Id == bar.Id && saved.OriginalPlace.After.Id == menu.Id,
+            "place the map ahead of field labels without changing the hotbar or main menu" + label);
+        normal.Entries[1] = &menu;
+        normal.Count = 2;
+        map.Flags198 = 3u << 16;
+        third.Entries[3] = &map;
+        third.Count = 4;
+        check(!AtMinimapEndpoint(layers, target, 3, false) &&
+            MinimapPlacement(layers, target, 3, false, out _, out place, out done) && !done && place.After.Id == name.Id,
+            "the former last slot beneath names is no longer accepted" + label);
+        third.Entries[0] = &map;
+        third.Entries[1] = &name;
+        third.Entries[2] = &cursor;
+        third.Entries[3] = &text;
+        check(AtMinimapEndpoint(layers, target, 3, false) &&
+            MinimapPlacement(layers, target, 3, false, out _, out _, out done) && done,
+            "the adjusted map is stable above all three label types even when they fade" + label);
+        var sample = MinimapLayerSample(layers);
+        check(sample.Contains($"NamePlate=3/{3-offset}/1") && sample.Contains($"_NaviMap=3/{3-offset}/0") &&
+            sample.Contains($"_MainCommand=4/{4-offset}/1"), "diagnostics report the physical order" + label);
+
+        // A reconstructed plate may have moved to the back of the ordinary list.
+        third.Entries[1] = default;
+        normal.Entries[2] = &name;
+        normal.Count = 3;
+        name.Flags198 = 4u << 16;
+        "_NamePlate\0"u8.CopyTo(name.Name);
+        check(!AtMinimapEndpoint(layers, target, 3, false) &&
+            MinimapPlacement(layers, target, 3, false, out _, out place, out done) && !done &&
+            place.Layer == 4 && place.Before.Id == menu.Id && place.After.Id == name.Id,
+            "follow the live plate to depth four but stay behind both HUD siblings" + label);
+        third.Entries[0] = default;
+        normal.Entries[2] = &map;
+        normal.Entries[3] = &name;
+        normal.Count = 4;
+        map.Flags198 = 4u << 16;
+        var owned = saved with { DestinationDepth = 4 };
+        var resumed = ResumeMinimap(layers, target, 4, 0, PackMinimap(owned, 0), false);
+        check(AtMinimapEndpoint(layers, target, 4, false) && resumed == owned &&
+            MinimapRestore(layers, resumed!, out var prior, out var aligned) && !aligned && prior == saved.OriginalPlace,
+            "a same-layer reorder retains both original neighbors across reload" + label);
+        normal.Entries[1] = &map;
+        normal.Entries[2] = &menu;
+        check(MinimapRestore(layers, owned, out _, out aligned) && aligned &&
+            MinimapPlacement(layers, target, 4, false, out _, out place, out done) && !done &&
+            place.Before.Id == menu.Id && place.After.Id == name.Id,
+            "same-layer restoration stops at the original slot, independent of forced bottom" + label);
+        normal.Entries[2] = &name;
+        normal.Entries[3] = &menu;
+        check(MinimapPlacement(layers, target, 4, false, out _, out place, out done) && !done &&
+            place.Layer == 3 && place.After.Id == cursor.Id,
+            "a name above the main menu must not force the map above ordinary controls" + label);
+        "_TargetCursorExtra\0"u8.CopyTo(cursor.Name);
+        check(MinimapPlacement(layers, target, 4, false, out _, out place, out _) &&
+            place.Layer == 3 && place.Before.Id == cursor.Id && place.After.Id == text.Id,
+            "similar names are ordinary HUDs, and the map still covers floating text" + label);
     }
 
     private static void CheckMinimapFrame(Action<bool, string> check)

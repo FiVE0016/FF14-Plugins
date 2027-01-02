@@ -11,9 +11,11 @@ internal static unsafe class Program
     {
         public object? Saved;
         public int Saves;
+        public bool RejectSave;
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             if (method?.Name != "SavePluginConfig") throw new NotSupportedException(method?.Name);
+            if (RejectSave) throw new IOException("模拟配置写入失败");
             Saves++;
             Saved = args!.Single();
             return null;
@@ -62,6 +64,15 @@ internal static unsafe class Program
         void Upgrade(object setting) => T("Settings").GetMethod("Upgrade", all)!.Invoke(setting, null);
         object Copy(object setting) => T("Settings").GetMethod("Copy", all)!.Invoke(setting, null)!;
         Dictionary<string, uint> Colors(object setting) => (Dictionary<string, uint>)Read(setting, "UiColors");
+        const string separateRecords = "SeparateRecordsWindow";
+        const string recordsLabel = "执行记录使用独立窗口";
+        Check(Read(options, separateRecords) is false, "执行记录默认在主窗口打开");
+        var standalone = Copy(options);
+        Write(standalone, separateRecords, true);
+        var upgraded = Copy(standalone);
+        Upgrade(upgraded);
+        Check(Read(upgraded, separateRecords) is true && Read(options, separateRecords) is false,
+            "独立记录偏好可复制、升级且不改动原设置");
         var previous = Copy(options);
         Write(previous, "UiColors", null!);
         Upgrade(previous);
@@ -97,6 +108,9 @@ internal static unsafe class Program
                 Read(legacy, "Advance").Equals(advance) && Read(legacy, "SelectOptions").Equals(advance),
                 $"旧版自动选择继承原对话状态 {advance}");
             Check(catalogOptions.All(key => Read(legacy, key) is false), "旧配置默认分页和按等级排序");
+            Check(Read(legacy, separateRecords) is false, "旧配置默认使用主窗口执行记录页");
+            Check(Read(legacy, "QuestJobSwitch") is false && Read(legacy, "MapPrerequisites") is false,
+                "旧配置默认不自动换职业或跨图追溯");
             Check(Read(legacy, "StartOnAccept") is true, "旧配置默认在接取后连续执行");
             Check(Read(legacy, "SkipOnAccept") is false && Read(legacy, "AdvanceOnAccept") is true, "旧版升级默认正常翻页，不强开跳过");
             Check(Read(legacy, "SkipDialogue") is false && Read(legacy, "SkipCutscenes") is false &&
@@ -110,6 +124,15 @@ internal static unsafe class Program
             Check(Read(legacy, "FreeAdvance") is false && Read(legacy, "FreeChoices") is false,
                 "旧配置不替玩家接管任务外的日常对话");
             Check(Read(legacy, "ReadingSpeed") is 8, "旧配置未指定阅读速度时默认每秒八字");
+            Write(legacy, "AdvanceOnAccept", false);
+            Write(legacy, "SkipDialogue", true);
+            Check(Read(legacy, "HandleOffer") is true && Read(legacy, "ChooseOnAccept") is false &&
+                Read(legacy, "FreeEnabled") is true, "仅开启快速翻页可识别任务和接取对白，不启用接取选项");
+            Write(legacy, "SkipDialogue", false);
+            Check(Read(legacy, "HandleOffer") is false && Read(legacy, "FreeEnabled") is false,
+                "关闭快速翻页后，接取和日常设置恢复各自的范围");
+            Write(legacy, "AdvanceOnAccept", true);
+            Check(Read(legacy, "ChooseOnAccept").Equals(advance), "正常接取时自动选择仍遵从原选项");
             Write(legacy, "FreeAdvance", !advance);
             Write(legacy, "FreeChoices", advance);
             Write(legacy, "AutoHandleScenes", false);
@@ -316,6 +339,19 @@ internal static unsafe class Program
                 finally { ImGui.EndFrame(); }
             }
 
+            void CheckRecordsPage(float width)
+            {
+                var frame = Render(width);
+                var floating = ImGuiP.FindWindowByName(recordTitle);
+                Check(frame.Active && Get("open") is true && Get("page").ToString() == "Records" &&
+                    frame.DC.ChildWindows.Size == 1 && frame.DC.ChildWindows[0].ChildId == frame.GetID("##recordsPage") &&
+                    Get("recordsOpen") is false && (floating.Handle == null || !floating.Active),
+                    $"主窗口实际显示记录列表且无独立窗口 {width}");
+            }
+
+            var setSeparate = T("Plugin").GetMethod("SetSeparateRecordsWindow", all)!.CreateDelegate<Action<bool>>(plugin);
+            var windowStore = (ConfigStore)DispatchProxy.Create(T("Plugin").GetField("pi", all)!.FieldType, typeof(ConfigStore));
+            Set("pi", windowStore);
             command("/wf", "");
             io.AddMousePosEvent(-100,-100);
             Render(840);
@@ -355,11 +391,11 @@ internal static unsafe class Program
                 Vector2 Tab(int index)
                 {
                     if (!wide)
-                        return root.Pos + new Vector2(pad + (index + .5f) * (root.Size.X - pad * 2) / pageCount,
-                            (2.55f + 1.07f) * em);
+                        return root.Pos + new Vector2(pad + 4.8f * em, 3.54f * em);
                     var brand = Math.Clamp(root.Size.Y * .117f, 2.6f * em, 5.3f * em);
-                    var section = Math.Min(root.Size.Y * .046f, 2.14f * em);
-                    var slot = Math.Min(3.42f * em, (root.Size.Y - brand - 2 * section - 5.35f * em) / pageCount);
+                    var section = Math.Clamp((root.Size.Y - 25 * em) * .09f, 1.24f * em, 2.14f * em);
+                    var slot = Math.Min(Math.Clamp(root.Size.Y * .064f, 2.15f * em, 3.42f * em),
+                        (root.Size.Y - brand - 2 * section - 4.95f * em) / pageCount);
                     return root.Pos + new Vector2(rail * .5f,
                         brand + .13f * em + section * (index >= 3 ? 2 : 1) + slot * (index + .5f));
                 }
@@ -374,6 +410,22 @@ internal static unsafe class Program
                     io.AddMouseButtonEvent(0,true); Render(width);
                     io.AddMouseButtonEvent(0,false); Render(width);
                     root = Render(width);
+                    if (!wide)
+                    {
+                        Check(context.OpenPopupStack.Size == 1, $"窄窗点击下拉导航 {name}");
+                        ImGuiWindowPtr menu = context.OpenPopupStack[0].Window;
+                        // Two group headings and a separator, as in the wide navigation.
+                        var group = index >= 3;
+                        float gap = .42f * em;
+                        var choice = menu.DC.CursorStartPos + new Vector2(3 * em,
+                            (index + (group ? 2 : 1)) * MathF.Floor(em + gap) + (group ? gap : 0) + .5f * em);
+                        io.AddMousePosEvent(choice.X, choice.Y); Render(width); Render(width);
+                        Check(gate.GetValue(null) is true && io.WantCaptureMouse, $"下拉导航不穿透 {name}");
+                        io.AddMouseButtonEvent(0, true); Render(width);
+                        io.AddMouseButtonEvent(0, false); Render(width);
+                        root = Render(width);
+                        Check(context.OpenPopupStack.Size == 0, $"窄窗选中后关闭下拉导航 {name}");
+                    }
                     var lastText = Labels(width);
                     Check(Get("page").ToString() == name && lastText.Contains(marker),
                         $"页签切换后实际画出指定内容 {name} {width}");
@@ -381,6 +433,11 @@ internal static unsafe class Program
                         Check(lastText.Contains("本地样例") && lastText.Contains("跨区样例") == (name == "All") &&
                             lastText.Contains(name == "Map" ? "0 / 1" : "1 / 2"), $"完成率和地图范围 {name} {width}");
                     if (name == "Settings")
+                    {
+                        var toggleAt = lastText.IndexOf(recordsLabel, StringComparison.Ordinal);
+                        Check(toggleAt > lastText.IndexOf("40 字", StringComparison.Ordinal) &&
+                            toggleAt < lastText.IndexOf("推荐预设", StringComparison.Ordinal),
+                            $"执行记录模式开关位于阅读速度说明与执行偏好之间 {width}");
                         Check(lastText.Contains("推荐预设") && lastText.Contains("野外战斗循环") &&
                             lastText.Contains("过场或界面隐藏时自动处理") && lastText.Contains("关窗只隐藏") &&
                             lastText.Contains("手动移动时暂时让出控制") && lastText.Contains("/wf stop") &&
@@ -395,16 +452,19 @@ internal static unsafe class Program
                             lastText.Contains("自动处理寻路途中遭遇的敌人") && lastText.Contains("自动完成野外战斗任务") &&
                             lastText.Contains("战斗结束后恢复原有循环设置") && lastText.Contains("坐骑与飞行") &&
                             lastText.Contains("自动恢复热键栏和界面输入"), $"设置页两组控件均可见 {width}");
+                    }
                     if (name == "Manual")
                     {
                         Check(lastText.Contains("优先使用 SPARROW") && lastText.Contains("适合的路段可改用探路者") &&
-                            lastText.Contains("委托探路者跨区需允许传送和付费且未组队") && lastText.Contains("跨区结合游戏交通") &&
+                            lastText.Contains("委托探路者跨区需允许传送和付费。") && lastText.Contains("组队时也可自己传送") && lastText.Contains("跨区结合游戏交通") &&
                             lastText.Contains("手动取消时不切换导航"), $"功能介绍提供导航和停止指引 {width}");
                         command("/wf", "guide");
                         Check(Get("manualTab") is 1 && Get("page").ToString()=="Manual" &&
                             Labels(width).Contains("模拟教程正文"), $"手动重看新手教程 {width}");
                         Set("manualTab", 2);
-                        Check(Labels(width).Contains("执行记录小窗"), $"更新历史可查看 {width}");
+                        var versions = Labels(width);
+                        Check(versions.Contains("执行记录小窗") && versions.Contains("执行记录默认在主窗口显示"),
+                            $"更新历史保留小窗说明并解释新的记录默认值 {width}");
                         Set("manualTab", 3);
                         var thanks=Labels(width);
                         Check(thanks.Contains("肥肥皇帝") && thanks.Contains("查看探路者接口文档") &&
@@ -443,17 +503,87 @@ internal static unsafe class Program
                 }
                 io.AddMousePosEvent(2400,900); Render(width); Render(width);
                 Check(gate.GetValue(null) is false, $"窗外正常交还鼠标 {width}");
-                var quickButton = root.Pos + (wide ? new Vector2(rail * .5f, root.Size.Y - em * 3.92f) :
-                    new Vector2(root.Size.X - pad - 2.89f * em, 1.275f * em));
-                io.AddMousePosEvent(quickButton.X, quickButton.Y); Render(width); Render(width);
-                io.AddMouseButtonEvent(0,true); Render(width);
-                io.AddMouseButtonEvent(0,false); Render(width);
+                var quickButton = root.Pos + (wide ? new Vector2(rail * .5f, root.Size.Y - em * 2.92f) :
+                    new Vector2(root.Size.X - pad - 5.33f * em, 1.18f * em));
+                void ClickRecordsEntry()
+                {
+                    io.AddMousePosEvent(quickButton.X, quickButton.Y); Render(width); Render(width);
+                    io.AddMouseButtonEvent(0,true); Render(width);
+                    io.AddMouseButtonEvent(0,false); Render(width);
+                }
+                // Previous action checks may have logged a "select a task" reminder.
+                ((Queue<string>)Get("history")).Clear();
+                Set("displayedRecords", null!);
+                ClickRecordsEntry();
+                CheckRecordsPage(width);
+                Check(Labels(width).Contains("暂无执行记录"), $"无记录时提供空状态 {width}");
+                ClickRecordsEntry();
+                Check(Get("page").ToString() == "Quests" && Get("open") is true,
+                    $"重复点击侧栏或紧凑顶栏返回任务页 {width}");
+
+                setSeparate(true);
+                Check(Get("recordsOpen") is false && Read(windowStore.Saved!, separateRecords) is true,
+                    $"启用独立模式只保存偏好，不自动弹窗 {width}");
+                ClickRecordsEntry();
                 Check(Get("recordsOpen") is true && Get("page").ToString()=="Quests" &&
                     ImGuiP.FindWindowByName(recordTitle).Active, $"侧栏或紧凑顶栏打开独立执行记录 {width}");
                 command("/wf","quick"); Render(width);
                 Check(Get("recordsOpen") is false && Get("open") is true, $"独立关闭记录时任务面板保持可用 {width}");
+                setSeparate(false);
             }
 
+            // Smallest supported window, with a real long line and with a batch active.
+            // The outer window must never scroll the controls underneath the fixed footer.
+            {
+                var em = ImGui.GetFontSize();
+                var side = 24 * em;
+                ImGuiWindowPtr Minimum()
+                {
+                    Render(side, side);
+                    return Render(side, side);
+                }
+                Set("context", string.Concat(Enumerable.Repeat("任务目标尚未就绪，需要核对地图和区域。", 12)));
+                var small = Minimum();
+                var pane = small.DC.ChildWindows[0];
+                var footerY = small.Pos.Y + small.Size.Y - 2.2f * em;
+                Check(pane.Size.Y >= 9 * em && pane.ScrollMax.Y > 0 && !small.ScrollbarY &&
+                    pane.Pos.Y + pane.Size.Y + 6 * em <= small.DC.CursorMaxPos.Y &&
+                    small.DC.CursorMaxPos.Y < footerY && small.DC.CursorMaxPos.X <= small.Pos.X + small.Size.X,
+                    "最小任务窗的长说明可滚动，执行和批量按钮固定在底栏之上");
+                Set("context", "");
+                var items = Array.CreateInstance(T("QuestEntry"), 1);
+                items.SetValue(Activator.CreateInstance(T("QuestEntry"), all, null, [66108u, "离线任务", (byte)1], null), 0);
+                Set("batch", Activator.CreateInstance(T("AcceptedBatch"), all, null, [5UL, items, false], null)!);
+                foreach (var target in new[] { "Quests", "Settings", "Map", "All" })
+                {
+                    Set("page", Enum.Parse(Get("page").GetType(), target));
+                    small = Minimum();
+                    pane = small.DC.ChildWindows[0];
+                    Check(pane.Size.Y >= 11 * em && !small.ScrollbarY &&
+                        pane.Pos.Y + pane.Size.Y + 2 * em <= small.DC.CursorMaxPos.Y &&
+                        small.DC.CursorMaxPos.Y < footerY && Labels(side).Contains("停止执行"),
+                        $"最小窗执行状态和停止按钮保留正文空间 {target}");
+                    if (target is "All" or "Map")
+                    {
+                        var rows = pane.DC.ChildWindows[0];
+                        Check(rows.Size.Y > 2 * em && rows.DC.CursorMaxPos.Y <= rows.ClipRect.Max.Y + 1,
+                            $"最小窗批量执行中仍保留完整目录行 {target}");
+                    }
+                }
+                Set("batch", null!);
+                command("/wf", "");
+                small = Minimum();
+                var search = small.Pos + new Vector2(17, 3.54f) * em;
+                io.AddMousePosEvent(search.X, search.Y); Minimum();
+                io.AddMouseButtonEvent(0, true); Render(side, side);
+                io.AddMouseButtonEvent(0, false); Render(side, side);
+                io.AddInputCharacter('2'); Render(side, side);
+                Check(Get("filter") as string == "2", "最小窗在页面下拉右侧保留任务搜索");
+                io.AddMousePosEvent(-100, -100); Minimum();
+                io.AddMouseButtonEvent(0, true); Render(side, side);
+                io.AddMouseButtonEvent(0, false); Render(side, side);
+                Set("filter", "");
+            }
             var pixel = T("Plugin").GetMethod("Pixel", all)!.CreateDelegate<Func<Vector2,Vector2>>();
             Check(pixel(new(31.45f, 22.78f)) == new Vector2(31, 23) &&
                 pixel(new(-.76f, .23f)) == new Vector2(-1, 0), "自绘标题按屏幕像素对齐");
@@ -476,6 +606,19 @@ internal static unsafe class Program
             Check(Get("filter") as string == "7", "顶栏搜索直接筛选已接任务");
             TopClick(4.105f);
             Check(Get("page").ToString() == "Settings", "顶栏快捷打开设置");
+            TopClick(6.655f);
+            CheckRecordsPage(840);
+            command("/wf", "quick"); Render(840);
+            Check(Get("page").ToString() == "Settings" && Get("filter") as string == "7",
+                "顶栏时钟与 quick 共享返回目标并保留任务搜索");
+            command("/wf", "hide"); Render(840);
+            command("/wf", "records"); CheckRecordsPage(840);
+            command("/wf", "hide"); Render(840);
+            command("/wayfinder", "执行记录"); CheckRecordsPage(840);
+            command("/wf", "记录"); Render(840);
+            Check(Get("page").ToString() == "Settings" && Get("open") is true,
+                "隐藏记录页后可直接重开并返回原设置页");
+            setSeparate(true);
             TopClick(6.655f);
             Check(Get("recordsOpen") is true && Get("page").ToString() == "Settings", "记录小窗不替换主窗口页面");
             Render(840);
@@ -507,6 +650,7 @@ internal static unsafe class Program
             Check(Get("recordsExpanded") is false && storedPos==records.Pos && storedSize==records.Size, "还原记录窗口尺寸和位置");
             command("/wf","records"); command("/wf","settings"); Render(840);
             Check(Get("recordsOpen") is false && !records.Active && topWindow.Active, "命令可独立关闭记录小窗");
+            setSeparate(false);
             TopClick(12);
             io.AddInputCharacter('2'); Render(840);
             Check(Get("page").ToString() == "All" && filters.GetField("Text", all)!.GetValue(Get("allView")) as string == "2" &&
@@ -683,6 +827,126 @@ internal static unsafe class Program
                 Choose("##order", "按等级");
                 Check(Visible().SequenceEqual(byLevel) && !Pane().DC.ChildWindows[0].ScrollbarY,
                     $"{name} 恢复分页等级排序");
+                ImGuiP.ActivateItem(Pane().GetID("统计"));
+                Pane(); Pane();
+                Check(Labels(840).Contains("重生之境"), $"{name} 统计页按资料片显示完成情况");
+                Update("Tab", 2); Update("StatsVersion", -1);
+                var reportLabels = Labels(840);
+                Check(reportLabels.Contains("职业任务") && reportLabels.Contains("支线任务"),
+                    $"{name} 统计页按分类分组");
+                if (name == "All")
+                {
+                    Update("Tab", 1); Update("StatsVersion", -1);
+                    reportLabels = Labels(840);
+                    Check(reportLabels.Contains("本地地图") && reportLabels.Contains("异地地图"), "统计页按接取地分组");
+                }
+                Update("Statistics", false);
+                Update("Area", (ushort)41); Update("Group", "职业任务"); Update("Status", 2);
+                Update("Text", "67012"); Update("Dirty", true);
+                Check(Labels(840).Contains("256 / 1,024") && Visible().SequenceEqual([12]),
+                    $"{name} 地图分类统计独立于搜索、状态筛选");
+                Update("Text", ""); Update("Status", 0); Update("Area", (ushort)0);
+                Update("Group", ""); Update("Dirty", true);
+                var sub = Pane().DC.ChildWindows[0];
+                ImGuiP.ActivateItem(ImGuiP.ImHashStr("###entry", sub.GetID((void*)67000)));
+                Pane(); Pane();
+                var stack = (Stack<uint>)filters.GetField("Details", all)!.GetValue(view)!;
+                Check(stack.TryPeek(out var selectedId) && selectedId == 67000 &&
+                    Labels(840).Contains("返回列表"), $"{name} 点未接任务进入详情");
+                // Supply a deterministic published tree and render the actual controls,
+                // without a game connection or sending a movement request.
+                var planRows = Array.CreateInstance(T("QuestPlanRow"), 2);
+                for (var d = 0; d < 2; d++)
+                    planRows.SetValue(Activator.CreateInstance(T("QuestPlanRow"), all, null,
+                        [d, (uint)(67000 + 4 * d), d == 0 ? "目标" : "前置甲", "需要全部完成", false, false], null), d);
+                var fakePlan = Activator.CreateInstance(T("QuestPlan"), all, null,
+                    [planRows, large.GetValue(large.Length - 5), "前置甲"], null);
+                var cache = T("QuestCatalog").GetField("lastPlan", all)!;
+                cache.SetValue(book, fakePlan);
+                var pathLabels = Labels(840);
+                Check(pathLabels.Contains("查看前置任务") && pathLabels.Contains("前往最早可接取的前置任务") &&
+                    pathLabels.Contains("自动完成前置并继续目标任务") && pathLabels.Contains("需要全部完成"),
+                    $"{name} 前置树与仅带路、自动执行入口");
+                Check(Labels(312).Contains("前置甲"), $"{name} 最窄窗口可查看前置");
+                cache.SetValue(book, null);
+                ImGuiP.ActivateItem(Pane().GetID("返回列表"));
+                Pane(); Pane();
+                Check(stack.Count == 0 && Visible().SequenceEqual(byLevel), $"{name} 返回保留列表排序");
+                var reportType = T("Plugin").GetNestedType("MapResult", BindingFlags.NonPublic)!;
+                Set("mapResult", Activator.CreateInstance(reportType, all, null,
+                    [5UL, "清图结束", new[] { (67000u, "未满足等级要求") }], null)!);
+                Update("Statistics", true); Update("Tab", 3);
+                Check(Labels(840).Contains("未满足等级要求"), $"{name} 查阅本角色清图剩余原因");
+                Update("Statistics", false); Update("Tab", 0);
+
+                var ordinary = Array.CreateInstance(T("CatalogQuest"), 3);
+                var children = Array.CreateInstance(T("CatalogQuest"), 2);
+                for (int i = 0; i < 3; i++)
+                {
+                    var record = large.GetValue(large.Length - i - 1);
+                    ordinary.SetValue(record, i);
+                    if (i > 0) children.SetValue(record, i - 1);
+                }
+                var grouped = Array.CreateInstance(T("QuestGroup"), 1);
+                grouped.SetValue(Activator.CreateInstance(T("QuestGroup"), all, null,
+                    [ordinary.GetValue(0), children], null), 0);
+                var project = filters.GetMethod("Project", all)!;
+                var emptyServices = Array.CreateInstance(T("CatalogQuest"), 0);
+                project.Invoke(view, [ordinary, emptyServices, grouped]);
+                Check(Visible().SequenceEqual([0]) && Labels(840).Contains("展开 2 项后续"),
+                    $"{name} 折叠组保留入口和后续数量");
+                var foldedPane = Pane().DC.ChildWindows[0];
+                ImGuiP.ActivateItem(ImGuiP.ImHashStr("###fold", foldedPane.GetID((void*)67000)));
+                Pane();
+                project.Invoke(view, [ordinary, emptyServices, grouped]);
+                Update("Dirty", false);
+                Check(Visible().SequenceEqual([0, 1, 2]) && Labels(840).Contains("收起 2 项后续"),
+                    $"{name} 点开组逐项显示原任务");
+                Update("Text", "67001"); Update("Dirty", true);
+                Check(Labels(840).Contains("任务0001") && Visible().SequenceEqual([1]), $"{name} 搜索直接显示组内任务");
+
+                var markerId = 0x80000000u | 10765293u;
+                var svc = Activator.CreateInstance(T("CatalogQuest"), all, null,
+                    [markerId, "副本解锁 · 异国的诗人", (ushort)41, 0, 1048548u, "异国的诗人",
+                     Vector3.One, false, false, false, true, "已确认入口", "副本解锁"], null)!;
+                Write(svc, "DutyEventId", 721793u);
+                Write(svc, "MarkerConfirmed", true);
+                var serviceArray = Array.CreateInstance(T("CatalogQuest"), 1);
+                serviceArray.SetValue(svc, 0);
+                var dutyChoices = Array.CreateInstance(T("DutyOption"), 1);
+                dutyChoices.SetValue(Activator.CreateInstance(T("DutyOption"), all, null,
+                    [12u, 833u, 20094u, "艳翼蛇鸟歼殛战", "艳翼蛇鸟歼殛战"], null), 0);
+                var offer = Activator.CreateInstance(T("DutyOffer"), all, null, [svc, 721793u, dutyChoices], null)!;
+                void SetBook(string key, object val) => book.GetType().GetField(key, all)!.SetValue(book, val);
+                SetBook("owner", 5UL);
+                SetBook("dutyOwner", 5UL);
+                SetBook("dutyRows", serviceArray);
+                var lookup = (System.Collections.IDictionary)book.GetType().GetField("dutyById", all)!.GetValue(book)!;
+                lookup[markerId] = offer;
+                Write(book, "DutyVersion", name == "All" ? 1 : 3);
+                Update("Text", "艳翼蛇鸟"); Update("Status", 13); Update("Dirty", true);
+                var serviceText = Labels(840);
+                Check(serviceText.Contains("异国的诗人") && serviceText.Contains(name == "All" ? "576 / 2,304" : "512 / 2,048") &&
+                    !serviceText.Contains("Lv.0"), $"{name} 副本名可搜现场入口，不改变任务完成率");
+                var list = Pane().DC.ChildWindows[0];
+                ImGuiP.ActivateItem(ImGuiP.ImHashStr("###entry", list.GetID((void*)(int)markerId)));
+                Pane(); Pane();
+                var settings = Get("options");
+                var enabled = (bool)Read(settings, "AutoUnlockDuties");
+                Write(settings, "AutoUnlockDuties", false);
+                Check(Labels(840).Contains("仅前往解锁地点") && !Labels(840).Contains("前往并解锁副本"),
+                    $"{name} 自动解锁关闭时仅可带路");
+                Write(settings, "AutoUnlockDuties", true);
+                Check(Labels(840).Contains("前往并解锁副本") && Labels(312).Contains("艳翼蛇鸟歼殛战"),
+                    $"{name} 现场入口详情与解锁候选");
+                Write(settings, "AutoUnlockDuties", enabled);
+                lookup.Clear();
+                SetBook("dutyRows", emptyServices);
+                Write(book, "DutyVersion", name == "All" ? 2 : 4);
+                Check(Labels(840).Contains("没有可核实的现场入口"), $"{name} 不沿用失效的标记");
+                stack.Clear();
+                Update("Status", 0); Update("Text", ""); Update("Dirty", true);
+                Pane();
             }
             command("/wf", "");
             foreach (var alias in new[] { "hide", "隐藏" })
@@ -706,7 +970,32 @@ internal static unsafe class Program
                 [activeQuest, 1UL, (ushort)132, modes.GetValue(0), 1000L, true]);
             var note=T("Plugin").GetMethod("Note", all)!.CreateDelegate<Action<string,uint?>>(plugin);
             for(int i=0;i<105;i++) note("步骤"+i, null);
-            Check(((Queue<string>)Get("history")).Count==100, "记录小窗仅保留最近 100 条内存记录");
+            var history = (Queue<string>)Get("history");
+            var entries = history.ToArray();
+            Check(entries.Length == 100 && entries[0].EndsWith("步骤5", StringComparison.Ordinal) &&
+                entries[^1].EndsWith("步骤104", StringComparison.Ordinal), "两种记录视图只保留最近 100 条");
+            command("/wf", "records"); Render(840);
+            CheckRecordsPage(840);
+            var eventsPane = topWindow.DC.ChildWindows[0];
+            Check(eventsPane.ScrollMax.Y > 0 && eventsPane.Pos.Y + eventsPane.Size.Y <
+                topWindow.Pos.Y + topWindow.Size.Y - 4.2f * ImGui.GetFontSize(),
+                "主窗记录列表独立滚动，执行时预留固定停止栏");
+            var eventText = Labels(840);
+            Check(eventText.Contains("停止执行") && eventText.Contains("步骤104") &&
+                eventText.IndexOf("步骤104", StringComparison.Ordinal) < eventText.IndexOf("步骤103", StringComparison.Ordinal),
+                "主窗按新到旧展示记录和停止按钮");
+
+            command("/wf", "settings"); Render(840);
+            var originalMode = Get("options");
+            int modeSaves = config.Saves;
+            var modePane = Render(840).DC.ChildWindows[0];
+            ImGuiP.ActivateItem(ImGuiP.ImHashStr("##toggle", modePane.GetID(recordsLabel)));
+            Render(840); Render(840);
+            Check(config.Saves == modeSaves + 1 && config.Saved == Get("options") &&
+                Read(originalMode, separateRecords) is false && Read(Get("options"), separateRecords) is true &&
+                Get("page").ToString() == "Settings" && !records.Active && Get("recordsOpen") is false &&
+                T("Expedition").GetProperty("Active", all)!.GetValue(expedition) is true,
+                "任务进行中可操作真实模式开关，只保存一次且不弹窗、不停止任务");
             command("/wf","records"); Render(840); Render(840);
             Check(records.Active && records.DC.ChildWindows[0].ScrollMax.Y>0 &&
                 records.DC.ChildWindows[0].Pos.Y+records.DC.ChildWindows[0].Size.Y <
@@ -714,6 +1003,24 @@ internal static unsafe class Program
             command("/wf","records"); Render(840);
             Check(!records.Active && T("Expedition").GetProperty("Active",all)!.GetValue(expedition) is true,
                 "关记录小窗不停止行程");
+            command("/wf", "quick"); Render(840);
+            var beforeFailure = Get("options");
+            config.RejectSave = true;
+            try { setSeparate(false); }
+            finally { config.RejectSave = false; }
+            Render(840);
+            Check(beforeFailure == Get("options") && Read(Get("options"), separateRecords) is true &&
+                Get("recordsOpen") is true && records.Active && Get("saveIssue") is string { Length: > 0 },
+                "保存失败时保留原偏好和已打开的记录窗口");
+            setSeparate(false); Render(840);
+            Check(config.Saves == modeSaves + 2 && config.Saved == Get("options") &&
+                Read(Get("options"), separateRecords) is false && !records.Active && Get("recordsOpen") is false &&
+                Get("page").ToString() == "Settings" && Get("saveIssue") as string == "",
+                "重试成功后收起记录小窗并留在设置页");
+            command("/wf", "records"); CheckRecordsPage(840);
+            Check(history.SequenceEqual(entries) && Labels(840).Contains("步骤104") &&
+                T("Expedition").GetProperty("Active", all)!.GetValue(expedition) is true,
+                "切换显示方式和保存失败均保留完整执行记录与当前行程");
             command("/wf", "settings");
             Render(840);
             var saveColors = T("Plugin").GetMethod("SaveUiColors", all)!
@@ -814,8 +1121,8 @@ internal static unsafe class Program
                 var em = ImGui.GetFontSize();
                 var rail = width > 600 ? MathF.Round(Math.Clamp(width * .198f, em * 12.8f, em * 15.8f)) : 0;
                 var pad = Math.Clamp((width - rail) * .027f, em * .7f, em * 1.7f);
-                var where = frame.Pos + new Vector2(width - pad - (width > 600 ? 1.275f : .87f) * em,
-                    (width > 600 ? 1.725f : 1.275f) * em);
+                var where = frame.Pos + new Vector2(width - pad - (width > 600 ? 1.275f : 1.01f) * em,
+                    (width > 600 ? 1.725f : 1.18f) * em);
                 io.AddMousePosEvent(where.X, where.Y); Render(width); Render(width);
                 io.AddMouseButtonEvent(0,true); Render(width);
                 io.AddMouseButtonEvent(0,false); Render(width);

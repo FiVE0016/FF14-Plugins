@@ -31,7 +31,17 @@ internal sealed class OverviewArt(ITextureProvider provider, IPluginLog log)
     }
 
     internal IDalamudTextureWrap? Welcome => Load("LocalToolkit.Art.Welcome.png");
-    internal IDalamudTextureWrap? Brand => Load("LocalToolkit.Art.Brand.png");
+
+    internal void Emblem(Vector2 center, float size)
+    {
+        if (Load("LocalToolkit.Art.Brand.png") is not { } sheet) return;
+        // The diamond occupies the left 216 × 224 cell. Leave the baked lettering out.
+        var cell = new Vector2(216, 224);
+        var half = cell * (.5f * size / cell.Y);
+        var uv = cell / new Vector2(sheet.Width, sheet.Height);
+        ImGui.GetWindowDrawList().AddImage(sheet.Handle, center - half, center + half,
+            Vector2.Zero, uv, GhostUi.LogoTint);
+    }
 
     internal void Symbol(int index, Vector2 center, float size, uint tint)
     {
@@ -71,18 +81,17 @@ internal sealed class OverviewArt(ITextureProvider provider, IPluginLog log)
 
 internal static class GhostUi
 {
-    // ImDrawList colors are ABGR.
-    internal static uint Ice => UiPaint.Ink(UiPart.Accent, 0xFADBC055);
-    internal static uint White => UiPaint.Ink(UiPart.Title, 0xFFFCF8F7);
-    internal static uint Muted => UiPaint.Ink(UiPart.Muted, 0xF2CAC0B8);
-    internal static uint Text => UiPaint.Ink(UiPart.Text, 0xF8F2EDEA);
-    internal static uint Line => UiPaint.Ink(UiPart.Border, 0xAB60544F);
-    internal static uint Edge => UiPaint.Ink(UiPart.Border, 0xDB93847A);
-    internal static uint Panel => UiPaint.Ink(UiPart.Panel, ToolboxUi.Backdrop(0xBC13100E));
-    internal static uint Light => UiPaint.Ink(UiPart.Hover, ToolboxUi.Backdrop(0xC5433422));
-    internal static uint Track => UiPaint.Ink(UiPart.ToggleOn, 0xF7AD8F0B);
-    internal static uint TrackOff => UiPaint.Ink(UiPart.ToggleOff, 0xCC4B423C);
-    internal static uint Knob => UiPaint.Ink(UiPart.Knob, 0xFAFFFAE6);
+    internal static uint Ice => UiPaint.Pack(ToolboxUi.Accent);
+    internal static uint White => SuiteColors.TitleInk;
+    internal static uint Muted => SuiteColors.MutedInk;
+    internal static uint Text => SuiteColors.TextInk;
+    internal static uint Line => SuiteColors.Rule;
+    internal static uint Edge => SuiteColors.Rule;
+    internal static uint Panel => UiPaint.Pack(ToolboxUi.Surface);
+    internal static uint Light => ToolboxUi.Colors.HoverInk;
+    internal static uint Track => UiPaint.Pack(UiPaint.Color(UiPart.ToggleOn, ToolboxUi.Colors.ToggleOn));
+    internal static uint TrackOff => UiPaint.Pack(UiPaint.Color(UiPart.ToggleOff, SuiteColors.ToggleOff));
+    internal static uint Knob => UiPaint.Ink(UiPart.Knob, 0xFAFFFCFC);
     internal const uint Green = 0xEAB7C259, Gold = 0xED75ADD6, Inactive = 0xAC705746;
     internal const uint ArtTint = 0xCCEDDBCC, BannerTint = 0xC9EBDBCA, LogoTint = 0xD8EEDBCD;
     internal static float Em => ImGui.GetFontSize();

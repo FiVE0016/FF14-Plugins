@@ -7,37 +7,49 @@ using static LocalToolkit.SparrowNavigation;
 namespace LocalToolkit;
 
 // Travel owns only the walk. If a crystal is needed, AG submits it once
-// after checking the live quote and party, then observes the actual landing.
+// after checking the live quote and character, then observes the actual landing.
 internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManager navigation)
 {
     private readonly NavigationChannel ready = new(api.GetIpcSubscriber<bool>("Sparrow.Ready"));
     private readonly NavigationChannel surfaceReady = new(api.GetIpcSubscriber<bool>("Sparrow.SurfaceReady"));
     private readonly NavigationChannel travel = new(api.GetIpcSubscriber<uint, Vector3, float, bool, ulong>("Sparrow.Travel"));
     private readonly NavigationChannel flyFlag = new(api.GetIpcSubscriber<Vector2, ulong>("Sparrow.FlyFlag"));
+    private readonly NavigationChannel diveFlag = new(api.GetIpcSubscriber<Vector2, ulong>("Sparrow.DiveFlag"));
     private readonly NavigationChannel hops = new(api.GetIpcSubscriber<uint, uint, int>("Sparrow.Hops"));
     private readonly NavigationChannel state = new(api.GetIpcSubscriber<ulong, int>("Sparrow.State"));
     private readonly NavigationChannel stop = new(api.GetIpcSubscriber<ulong, bool>("Sparrow.Stop"));
 
     internal Journey? Plan(AetheryteTravel crystals, uint origin, uint zone, Vector3 destination, float tolerance,
-        int fare, string label, bool flag = false, uint hub = 0, bool canTeleport = true)
+        int fare, string label, bool flag = false, uint hub = 0, bool canTeleport = true,
+        FlagMode mode = FlagMode.Auto)
     {
         if (origin == 0 || zone == 0 || !float.IsFinite(destination.LengthSquared()) ||
             navigation.Poll(true).Yield || navigation.SparrowProvider is not { } provider ||
             Handler<Func<bool>>(ready, provider)?.Invoke() != true ||
-            Handler<Func<uint, Vector3, float, bool, ulong>>(travel, provider) == null ||
-            Handler<Func<uint, uint, int>>(hops, provider) == null ||
             Handler<Func<ulong, bool>>(stop, provider) == null ||
             Handler<Func<ulong, int>>(state, provider) is not { } read) return null;
+        if (mode != FlagMode.Auto)
+        {
+            if (!flag || origin != zone || Handler<Func<Vector2, ulong>>(mode == FlagMode.Dive ? diveFlag : flyFlag, provider) == null)
+                return null;
+        }
+        else if (Handler<Func<uint, Vector3, float, bool, ulong>>(travel, provider) == null ||
+            Handler<Func<uint, uint, int>>(hops, provider) == null) return null;
         var plan = new Journey(this, provider, read, crystals, origin, zone, destination, tolerance, fare, label,
-            flag, hub, canTeleport);
+            flag, hub, canTeleport, mode);
         return plan.Resolve() ? plan : null;
     }
 
     internal enum Result { Pending, Teleported, Arrived, Stopped, Unavailable }
 
+    // A local Telepo leg may shorten a walk, or connect otherwise
+    // disconnected zones. SPARROW starts walking at the actual landing.
+    internal static bool CanRelay(bool canTeleport, int walk, int fare) =>
+        canTeleport && (walk == -1 || walk > 0 && fare == FlagRoute.Fastest);
+
     internal sealed class Journey(SparrowTravel owner, Assembly provider, Delegate read, AetheryteTravel crystals,
         uint origin, uint zone, Vector3 destination, float tolerance, int fare, string label, bool flag,
-        uint hub, bool canTeleport)
+        uint hub, bool canTeleport, FlagMode mode)
     {
         private readonly WeakReference<Delegate> endpoint = new(read);
         private readonly long started = Environment.TickCount64;
@@ -49,6 +61,8 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
         internal bool Transferring => sent != 0 && quote != null;
         internal uint PendingTerritory => Transferring ? quote!.Territory : 0u;
         internal bool Moving => ticket != 0;
+        internal bool EnteredDestination(uint area) => flag && origin != zone && area == zone &&
+            (ticket != 0 || Transferring && quote?.Territory == zone);
         internal bool LocalWalkFailed { get; private set; }
         internal bool RouteFailed { get; private set; }
         internal (uint Area, Vector3 Point) Target => (zone, destination);
@@ -56,11 +70,12 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
 
         internal bool Resolve()
         {
+            if (origin == zone) return true;
             var count = Handler<Func<uint, uint, int>>(owner.hops, provider)!;
-            var walk = origin == zone ? 0 : count(origin, zone);
+            var walk = count(origin, zone);
             waiting = walk == -2;
             if (waiting || walk == 0) return true;
-            if (canTeleport && !crystals.InParty && (walk < 0 || fare == FlagRoute.Fastest))
+            if (CanRelay(canTeleport, walk, fare))
                 quote = FlagRoute.Relay(crystals.Read(), origin, zone, new(destination.X, destination.Z),
                     fare, hub, walk, count);
             return walk > 0 || quote != null;
@@ -120,7 +135,8 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
                 }, phase != 2 || area != zone);
 #endif
                 if (phase == 2 && area == zone) return Result.Arrived;
-                if (phase == 3 && flight && !airborne && !swimming && area == zone && !blocked && !crystals.ConfirmPending &&
+                if (phase == 3 && mode == FlagMode.Auto && flight && !airborne && !swimming && area == zone &&
+                    !blocked && !crystals.ConfirmPending &&
                     ride?.GroundSafe == true && engines.CanSubmit(NavigationEngine.Sparrow))
                 {
                     // Only an unsuccessful takeoff on the original ground may
@@ -138,6 +154,17 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
             }
             if (Handler<Func<bool>>(owner.ready, provider)?.Invoke() != true)
                 return End("SPARROW 已关闭外部控制或暂不可用。");
+            // Direct flags use their own 3D endpoint. GroundReady and SurfaceReady
+            // may both be false while flying or underwater.
+            if (mode != FlagMode.Auto)
+            {
+                if (area != zone || blocked || crystals.ConfirmPending || engines.Sparrow.State != NavigationState.Idle)
+                    return End("同区旗标路线的出发条件已变化，已停止。");
+                if (mode == FlagMode.Fly && (swimming || ride?.Prepare(now) != FlagTravel.RideStep.Fly))
+                    return End("请核对当前坐骑和区域飞行权限，未能飞往旗标。");
+                if (TryFlag(ride)) return Result.Pending;
+                return End(mode == FlagMode.Dive ? "SPARROW 未接收潜水路线。" : "SPARROW 未接收飞行路线。");
+            }
             // Mounted surface movement can reach the swim plane before the
             // condition flag updates. Only the active provider can verify it.
             if (!swimming && engines.Sparrow is { State: NavigationState.Idle, CanRoute:false } &&
@@ -197,21 +224,7 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
                     case FlagTravel.RideStep.Stop:
                         return End(ride.Status);
                     case FlagTravel.RideStep.Fly:
-#if JOURNAL
-                        JourneyJournal.Note("请求 SPARROW 飞行", "本区旗标");
-#endif
-                        if (Handler<Func<Vector2, ulong>>(owner.flyFlag, provider) is { } fly &&
-                            (ticket = fly(new(destination.X, destination.Z))) != 0)
-                        {
-                            quote = null;
-                            flight = true;
-#if JOURNAL
-                            JourneyJournal.Link(ticket, "SPARROW 旗标飞行");
-#endif
-                            airborne = ride.Flying;
-                            Status = "SPARROW 正在飞往旗标。";
-                            return Result.Pending;
-                        }
+                        if (TryFlag(ride)) return Result.Pending;
 #if JOURNAL
                         JourneyJournal.Note("SPARROW 飞行未受理", "核对地面状态", true);
 #endif
@@ -221,6 +234,24 @@ internal sealed class SparrowTravel(IDalamudPluginInterface api, NavigationManag
                 }
             }
             return Ground(swimming);
+        }
+
+        private bool TryFlag(FlagTravel.Ride? ride)
+        {
+            var dive = mode == FlagMode.Dive;
+#if JOURNAL
+            JourneyJournal.Note(dive ? "请求 SPARROW 潜水" : "请求 SPARROW 飞行", "本区旗标");
+#endif
+            if (Handler<Func<Vector2, ulong>>(dive ? owner.diveFlag : owner.flyFlag, provider) is not { } send ||
+                (ticket = send(new(destination.X, destination.Z))) == 0) return false;
+            quote = null;
+            flight = !dive;
+            airborne = flight && ride?.Flying == true;
+#if JOURNAL
+            JourneyJournal.Link(ticket, dive ? "SPARROW 旗标潜水" : "SPARROW 旗标飞行");
+#endif
+            Status = dive ? "SPARROW 正在潜水前往旗标。" : "SPARROW 正在飞往旗标。";
+            return true;
         }
 
         private Result Ground(bool swimming=false)

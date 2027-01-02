@@ -8,7 +8,9 @@ namespace LocalToolkit;
 
 internal sealed unsafe partial class SheathedAutomationModule : IDisposable
 {
-    private enum State { Disabled, Countdown, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, FieldCombat, Navigation, Drawn, ManualTarget, PartyAttack, Paused }
+    private enum State { Disabled, Countdown, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, FieldCombat, Navigation, Drawn, ManualTarget, PartyAttack, Paused, ReviveGuard, Resumed }
+    private readonly RevivalWindow revival = new();
+    private bool wasAllowedInFight;
 
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
@@ -46,7 +48,8 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
             DutyFramework = framework,
             Countdown = preferences.Countdown,
             GuardedWrath = guardedWrath,
-            PauseMovement = () => preferences.Current.PauseBossMovementWhenSheathed,
+            PauseMovement = () => preferences.Current.PauseBossMovementWhenSheathed && !revival.AllowMechanics,
+            RaiseProtection = () => revival.Protected,
             Manual = preferences.ManualActions,
         };
         questRunning = pi.GetIpcSubscriber<bool>("Questionable.IsRunning");
@@ -67,6 +70,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
     internal ToolboxPreferences Preferences => preferences;
     internal string CountdownStatus => preferences.Countdown?.Status ?? "等待首次倒数未加载。";
     internal string Status => status;
+    internal bool JustRaised => revival.JustRaised;
 
     internal void SetEnabled(bool value) => _ = framework.RunOnFrameworkThread(() =>
     {
@@ -78,17 +82,19 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
     internal bool IsPaused()
     {
         if (!framework.IsInFrameworkUpdateThread) return !disposed && preferences.WaitingForCountdown;
-        try { return ReadState() is State.Paused or State.Countdown; }
+        try { return ReadState() is State.Paused or State.Countdown or State.ReviveGuard; }
         catch (Exception error) { Warn(error); return false; }
     }
 
-    internal bool CanPosition(bool allowDuty, out bool duty)
+    internal bool CanPosition(bool allowDuty, out bool duty, bool mechanic = false)
     {
         duty = false;
         if (disposed || !framework.IsInFrameworkUpdateThread || preferences.WaitForPreparation ||
             !adapters.TryReadDutyActivity(out duty, out var navigating) || navigating || (duty && !allowDuty) ||
             Running(questRunning) || Running(lifestreamBusy) || navigation?.Poll().Yield != false) return false;
-        return !Enabled || duty || objects.LocalPlayer is { Address: not 0 } player &&
+        if (mechanic && revival.AllowMechanics) return true;
+        if (revival.Protected) return false;
+        return !Enabled || duty || revival.Continuing || objects.LocalPlayer is { Address: not 0 } player &&
             (((Character*)player.Address)->IsWeaponDrawn || hasManualAttackTarget?.Invoke() == true || PartyActive());
     }
 
@@ -115,7 +121,8 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
             if (Running(reborn40Enabled) || Running(reborn40Navigating) ||
                 rebornNavigating.HasFunction && (adapters.RebornControlsMovement() || rebornNavigating.InvokeFunc()))
                 return "Reborn AI 正在接管移动或等待确认";
-            if (Enabled && !((Character*)player.Address)->IsWeaponDrawn && hasManualAttackTarget?.Invoke() != true && !PartyActive())
+            if (revival.Protected) return "生还保护中，暂不接近攻击目标";
+            if (Enabled && !revival.Continuing && !((Character*)player.Address)->IsWeaponDrawn && hasManualAttackTarget?.Invoke() != true && !PartyActive())
                 return "收刀暂停中，等待拔刀或手动锁敌";
             return null;
         }
@@ -126,6 +133,7 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
     {
         if (disposed) return State.Disabled;
         if (preferences.WaitingForCountdown) return State.Countdown;
+        if (revival.Protected) return State.ReviveGuard;
         if (!Enabled) return State.Disabled;
         if (!client.IsLoggedIn || client.IsPvP || condition[ConditionFlag.BetweenAreas] ||
             condition[ConditionFlag.BetweenAreas51] || objects.LocalPlayer is not { IsDead: false } player || player.Address == 0)
@@ -137,20 +145,43 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
         if (Running(fieldCombat)) return State.FieldCombat;
         if (navigation?.Poll().Active == true) return State.Navigation;
         if (((Character*)player.Address)->IsWeaponDrawn) return State.Drawn;
+        if (revival.Continuing) return State.Resumed;
         return hasManualAttackTarget?.Invoke() == true ? State.ManualTarget : PartyActive() ? State.PartyAttack : State.Paused;
     }
 
     private static bool Running(ICallGateSubscriber<bool> channel) => channel.HasFunction && channel.InvokeFunc();
 
     private static bool ShouldLog(State? state) =>
-        state is State.WaitingForAutoDuty or State.Paused or State.AutoDuty or State.DutyNavigation or State.Quest or
+        state is State.WaitingForAutoDuty or State.Paused or State.ReviveGuard or State.Resumed or State.AutoDuty or State.DutyNavigation or State.Quest or
             State.Navigation or State.ManualTarget or State.FieldCombat;
+
+    private void ObserveRevival()
+    {
+        if (!client.IsLoggedIn || client.IsPvP || client.TerritoryType == 0 ||
+            condition[ConditionFlag.LoggingOut] || condition[ConditionFlag.BetweenAreas] ||
+            condition[ConditionFlag.BetweenAreas51])
+        {
+            revival.Reset();
+            wasAllowedInFight = false;
+            return;
+        }
+        if (objects.LocalPlayer is not { Address: not 0, ClassJob.IsValid: true } player) return;
+        var down = player.IsDead || condition[ConditionFlag.Unconscious] || player.CurrentHp == 0;
+        var guarded = false;
+        if (!down && revival.NeedsStatus)
+            foreach (var status in player.StatusList)
+                if (RevivalWindow.IsProtection(status.StatusId)) { guarded = true; break; }
+        revival.Observe(player.GameObjectId, player.ClassJob.RowId, client.TerritoryType,
+            preferences.Countdown?.CurrentInstance ?? 0, down, condition[ConditionFlag.InCombat],
+            ((Character*)player.Address)->IsWeaponDrawn, wasAllowedInFight, guarded);
+    }
 
     private void Update(IFramework _)
     {
         if (disposed) return;
         try
         {
+            ObserveRevival();
             movement.Update(Environment.TickCount64, navigation?.Poll().Active == true, Running(fieldCombat));
             PartyRoster();
             var problem = Enabled || preferences.Current.ManualActionPriority || preferences.Current.SmartEvade || preferences.Current.WaitForFirstCountdown || preferences.Current.ApproachBlockedTarget || preferences.Current.MeleePositionals ||
@@ -158,8 +189,12 @@ internal sealed unsafe partial class SheathedAutomationModule : IDisposable
                 ? adapters.Refresh() : null;
             if (navigation?.NeedsBlockReason() == true) navigation.UpdateBlockReason(ApproachBlock());
             var state = ReadState();
+            wasAllowedInFight = condition[ConditionFlag.InCombat] &&
+                state is State.Drawn or State.ManualTarget or State.PartyAttack or State.Resumed;
             var text = state switch
             {
+                State.ReviveGuard => "生还保护中，暂缓自动循环，机制走位照常。",
+                State.Resumed => "已复活，继续本次战斗。再次拔刀后恢复通常的收刀规则。",
                 State.Disabled => "收刀暂停已关闭。",
                 State.Countdown => CountdownStatus,
                 State.WaitingForPlayer => "等待进入可操作的 PvE 场景。",

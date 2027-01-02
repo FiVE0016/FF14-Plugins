@@ -20,12 +20,12 @@ public sealed partial class Plugin
             ? bag->GetGil() : null;
     }
 
-    private bool BeginRemote(Objective target, TravelFares fares, bool grouped, long now)
+    private bool BeginRemote(Objective target, TravelFares fares, long now)
     {
-        var policy = HashCode.Combine(fares, grouped, options.Mount, options.Flight, options.MountId, options.UseRoulette);
+        var policy = HashCode.Combine(fares, options.Mount, options.Flight, options.MountId, options.UseRoulette);
         var route = new RecoveryPolicy.Route(RecoveryKey, zone, target.Territory, target.DataId,
             target.Position, policy, TravelGil());
-        return recovery.BeginRoute(route, position, fares.MayCharge(true, grouped), now);
+        return recovery.BeginRoute(route, position, fares.MayCharge(true), now);
     }
 
     // The balance alone cannot prove that a transfer was not submitted. If
@@ -166,7 +166,7 @@ public sealed partial class Plugin
            now<typingUntil || nav.ManualMovement || InMovie || gui.GameUiHidden || flags[ConditionFlag.InCombat] ||
            flags[ConditionFlag.BetweenAreas] || flags[ConditionFlag.BetweenAreas51] || flags[ConditionFlag.LoggingOut] ||
            flags[ConditionFlag.UsingChocoboTaxi] || objects.LocalPlayer is not {IsDead:false,IsCasting:false} ||
-           !WayNavigation.InputAvailable || offerSession!=null || acceptance.Active || cutscene.Active) return false;
+           !WayNavigation.InputAvailable || offerSession!=null || dutyVisit!=null || acceptance.Active || cutscene.Active) return false;
         bool travelling=cityTrip!=null || ticketTrip!=null || passage!=null || mapDirect!=null ||
             mapGate!=null || mapSpatial!=null || UnsettledMapTravel || UnsettledTravel || AvoidRebill;
         var quest=registered ? registeredStart.Quest : run.Mode!=RouteMode.Lead && (run.Active || run.Requested) &&
@@ -202,7 +202,7 @@ public sealed partial class Plugin
             dialog.InEvent && !AvoidRebill && dialog.TaskEvent(chosen,run.Locked?.ObjectId??0) &&
             (dialog.OpenDialogue || options.SelectOptions && dialog.OpenConfirmation(chosen)) &&
             QuestCutscene.CurrentQuest(chosen, activeRun: true);
-        var resumeOffer = recoveryMap && offerSession != null && !AvoidRebill && !crystals.ConfirmPending &&
+        var resumeOffer = recoveryMap && (offerSession != null || dutyVisit != null) && !AvoidRebill && !crystals.ConfirmPending &&
             !InMovie && !gui.GameUiHidden && !ferry.Submitted;
         if (!resumeTalk && !resumeOffer && (crystals.ConfirmPending || dialog.RecoveryWindow || dialog.InEvent || InMovie || gui.GameUiHidden) ||
             Unsafe(resumeTalk || resumeOffer, travelling: true, allowMovie: resumeTalk && options.AutoHandleScenes) != null ||

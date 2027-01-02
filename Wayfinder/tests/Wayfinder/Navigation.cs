@@ -317,11 +317,12 @@ internal static partial class Program
             Check(graph.Next(130, Vector3.Zero, graph.Distances(141, 22), 22) != gate &&
                 graph.Next(130, Vector3.Zero, graph.Distances(141, 130020), 130020) == gate, "出口失败后临时改道");
             var nextMap = new AetheryteQuote(9, 0, 130, default, 30, "中转", 1192, 10);
-            Check(FieldGates.Via([nextMap], steps, 1192, FareMode.Fastest, false, true) == nextMap &&
-                FieldGates.Via([nextMap], steps, 1192, FareMode.Fastest, true, true) == null &&
-                FieldGates.Via([nextMap], steps, 1192, FareMode.FreeOnly, false, true) == null &&
-                FieldGates.Via([nextMap], steps, 1192, FareMode.Cheapest, false, false) == null,
-                "跨区中转遵守组队、禁传和禁付费设置");
+            var freeMap = nextMap with { Cost = 0 };
+            Check(FieldGates.Via([nextMap], steps, 1192, FareMode.Fastest, true) == nextMap &&
+                FieldGates.Via([freeMap], steps, 1192, FareMode.FreeOnly, true) == freeMap &&
+                FieldGates.Via([nextMap], steps, 1192, FareMode.FreeOnly, true) == null &&
+                FieldGates.Via([nextMap], steps, 1192, FareMode.Cheapest, false) == null,
+                "跨区中转仅在传送许可及费用设置内选择大水晶");
         }
         foreach (var state in new[] { NavigationState.Loading, NavigationState.Idle, NavigationState.Unknown })
             Check(NavigationGuide.Missing(new(default, new(state), default), ground) == null &&

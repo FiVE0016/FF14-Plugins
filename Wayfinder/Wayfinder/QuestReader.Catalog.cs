@@ -3,22 +3,42 @@ using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel;
 using Lumina.Excel.Sheets;
-using NativeMap = FFXIVClientStructs.FFXIV.Client.Game.UI.Map;
 using NativePlayer = FFXIVClientStructs.FFXIV.Client.Game.UI.PlayerState;
 
 namespace Wayfinder;
+
+internal enum QuestStatus
+{
+    Completed, Active, Confirmed, Estimated, SwitchJob, Level, Prerequisite, Locked, Pending, Unobtainable
+}
 
 internal sealed record CatalogQuest(uint Id, string Name, ushort Territory, int Level, uint Issuer,
     string IssuerName, Vector3 Position, bool Completed, bool Accepted, bool Repeatable, bool CanOffer,
     string Reason, string Category)
 {
     internal uint IssuerLevel { get; init; }
+    internal uint DutyEventId { get; init; }
     internal uint AvailableIcon { get; init; }
+    internal uint RepeatIcon { get; init; }
+    internal bool MatchesOfferIcon(uint icon) => icon != 0 && (icon == AvailableIcon || icon == RepeatIcon);
     internal bool WeaponTask { get; init; }
-    // Static prerequisites can suggest where a chain continues. Only the
-    // game's matching offer marker authorizes opening a new interaction.
+    // CanOffer allows listing and travel. A new interaction additionally
+    // needs a matching local marker, verified again at the issuer.
+    internal bool MarkerConfirmed { get; init; }
     internal bool PendingOffer { get; init; }
     internal bool OfferCandidate => CanOffer || PendingOffer;
+    internal uint Expansion { get; init; }
+    internal uint[] EligibleJobs { get; init; } = [];
+    internal string JobDetail { get; init; } = "";
+    // Reviews can withdraw an offer after evaluation. Keep the visible
+    // status in sync with the same flags used to authorize an interaction.
+    internal QuestStatus Status
+    {
+        get => Accepted ? QuestStatus.Active : Completed ? QuestStatus.Completed :
+            CanOffer ? MarkerConfirmed ? QuestStatus.Confirmed : QuestStatus.Estimated :
+            PendingOffer ? QuestStatus.Pending : field;
+        init;
+    } = QuestStatus.Locked;
 }
 
 // Static data is shared across snapshots. Journal entries, completion flags and
@@ -26,7 +46,10 @@ internal sealed record CatalogQuest(uint Id, string Name, ushort Territory, int 
 internal sealed unsafe partial class QuestCatalog
 {
     internal readonly record struct Profile(uint Job, int Level, uint FirstClass, uint Town,
-        uint Expansion, uint Company, uint Rank, ushort Area);
+        uint Expansion, uint Company, uint Rank, ushort Area)
+    {
+        internal CharacterProgress? Progress { get; init; }
+    }
 
     internal sealed record Entry(Quest Row, CatalogQuest Item);
     private readonly Dictionary<uint, Entry> entries = [];
@@ -38,8 +61,11 @@ internal sealed unsafe partial class QuestCatalog
     private readonly Dictionary<uint, byte> active = [];
     private readonly HashSet<uint> done = [];
     private HashSet<uint> publishedDone = [];
+    private Dictionary<uint, byte> publishedActive = [];
     private QuestSeries? series;
     internal string SeriesName(uint id) => series?.Name(id) ?? "";
+    internal ReadOnlySpan<uint> ExtraPrerequisites(uint id) => series == null ? [] : series.Requirements(id);
+    internal bool ExtraAlternatives(uint id) => series?.Alternatives(id) == true;
     private readonly Dictionary<uint, bool> excluded = [];
     private readonly List<CatalogQuest> staging = [];
     private Dictionary<(uint Id, uint Level), uint> markers = [];
@@ -65,6 +91,7 @@ internal sealed unsafe partial class QuestCatalog
         Rows = [];
         automaticRows = null;
         publishedDone.Clear();
+        publishedActive.Clear();
         active.Clear();
         done.Clear();
         excluded.Clear();
@@ -74,11 +101,12 @@ internal sealed unsafe partial class QuestCatalog
         completion = [];
         profile = default;
         Version++;
+        ResetPlanCache();
         Refresh();
     }
 
     internal void Update(IDataManager data, IPlayerState player, ulong ownerContentId, ushort area,
-        long now, bool visible, bool fieldVisible = true)
+        long now, bool visible, bool fieldVisible = true, IUnlockState? unlocks = null)
     {
         SetOwner(ownerContentId);
         if (owner == 0 || !visible || area == 0 || now < pollAt || !player.IsLoaded ||
@@ -107,10 +135,19 @@ internal sealed unsafe partial class QuestCatalog
         var company = player.GrandCompany;
         var current = new Profile(player.ClassJob.RowId, player.Level, player.FirstClass.RowId,
             player.StartTown.RowId, state->MaxExpansion, company.RowId, company.RowId != 0 &&
-            company.ValueNullable is { } gc ? player.GetGrandCompanyRank(gc) : 0u, area);
-        if (current != profile || !manager->CompletedQuests.SequenceEqual(completion) || Changed(manager))
+            company.ValueNullable is { } gc ? player.GetGrandCompanyRank(gc) : 0u, area)
+            { Progress = profile.Progress };
+        var changed = current != profile || !manager->CompletedQuests.SequenceEqual(completion) || Changed(manager);
+        if (changed || needsRefresh || !scanning && now >= progressAt)
         {
-            if (current != profile) reviews.Clear();
+            current = current with { Progress = ReadProgress(data, player, unlocks, state, current) };
+            progressAt = now + 2500;
+        }
+        if (changed || current.Progress != profile.Progress)
+        {
+            // Travelling to another objective in this batch must not reopen
+            // an issuer that has already rejected the character.
+            if (current != (profile with { Area = area, Progress = current.Progress })) reviews.Clear();
             profile = current;
             completion = manager->CompletedQuests.ToArray();
             active.Clear();
@@ -154,19 +191,16 @@ internal sealed unsafe partial class QuestCatalog
         {
             var e = order[cursor - sheet.Count];
             var icon = e.Item.Territory == area ? markers.GetValueOrDefault((e.Item.Id, e.Item.IssuerLevel)) : 0;
-            if (Evaluate(e, profile, entries, done, active, excluded, icon) is { } item)
-            {
-                if (item.OfferCandidate && !series.Ready(item.Id, done))
-                    item = item with { CanOffer = false, PendingOffer = false, Reason = "系列前置任务未完成" };
-                if (item.Territory == area) item = reviews.Apply(item, icon, markerFieldVisible);
-                staging.Add(item);
-            }
+            var item = Evaluate(e, profile, entries, done, active, excluded, icon, series);
+            staging.Add(reviews.Apply(item, icon, item.Territory == area && markerFieldVisible));
         }
         if (cursor < sheet.Count + order.Count) return;
         publishedDone = [.. done];
+        publishedActive = new(active);
         Rows = staging.ToArray();
         automaticRows = null;
         Version++;
+        ResetPlanCache();
         Ready = true;
         scanning = false;
         pollAt = now + 750;
@@ -184,9 +218,9 @@ internal sealed unsafe partial class QuestCatalog
         return count != active.Count;
     }
 
-    internal void ReviewOffer(CatalogQuest entry, string reason)
+    internal void ReviewOffer(CatalogQuest entry, string reason, bool markerAbsent)
     {
-        reviews.Record(entry.Id, reason);
+        reviews.Record(entry.Id, reason, markerAbsent);
         // Invalidate the in-flight scan as well. A rejected offer must not
         // return via an older staged row or the filtered automation cache.
         Refresh();
@@ -209,11 +243,14 @@ internal sealed unsafe partial class QuestCatalog
             _ => null,
         };
         var category = q.JournalGenre.ValueNullable?.JournalCategory.ValueNullable?.Name.ToString();
-        var icon = q.EventIconType.ValueNullable?.MapIconAvailable ?? 0;
+        var icons = OfferIcons(q);
         var item = new CatalogQuest(q.RowId, name, (ushort)location.Territory.RowId, q.ClassJobLevel[0],
             issuer, actor?.Trim() ?? "", new(location.X, location.Y, location.Z), false, false,
             q.IsRepeatable, false, "", string.IsNullOrWhiteSpace(category) ? "其他任务" : category.Trim())
-        { IssuerLevel = location.RowId, AvailableIcon = icon, WeaponTask = WeaponQuests.Includes(q) };
+        {
+            IssuerLevel = location.RowId, AvailableIcon = icons.Available, RepeatIcon = icons.Repeat,
+            WeaponTask = WeaponQuests.Includes(q), Expansion = q.Expansion.RowId
+        };
         return new(q, item);
     }
 
@@ -236,7 +273,7 @@ internal sealed unsafe partial class QuestCatalog
     }
 
     private static bool Excluded(Entry e, Profile p, Dictionary<uint, Entry> entries, HashSet<uint> done,
-        Dictionary<uint, byte> active, Dictionary<uint, bool> cache)
+        Dictionary<uint, byte> active, Dictionary<uint, bool> cache, QuestSeries series)
     {
         var q = e.Row;
         if (cache.TryGetValue(q.RowId, out var known)) return known;
@@ -258,10 +295,17 @@ internal sealed unsafe partial class QuestCatalog
         {
             if (prev.RowId == 0) continue;
             count++;
-            if (entries.TryGetValue(prev.RowId, out var parent) && Excluded(parent, p, entries, done, active, cache))
+            if (entries.TryGetValue(prev.RowId, out var parent) && Excluded(parent, p, entries, done, active, cache, series))
                 impossible++;
         }
-        return cache[q.RowId] = count > 0 && (q.PreviousQuestJoin == 2 ? impossible == count : impossible > 0);
+        if (count > 0 && (q.PreviousQuestJoin == 2 ? impossible == count : impossible > 0))
+            return cache[q.RowId] = true;
+        var extra = series.Requirements(q.RowId);
+        impossible = 0;
+        foreach (var id in extra)
+            if (entries.TryGetValue(id, out var parent) && Excluded(parent, p, entries, done, active, cache, series))
+                impossible++;
+        return cache[q.RowId] = extra.Length > 0 && (series.Alternatives(q.RowId) ? impossible == extra.Length : impossible > 0);
     }
 
     internal static bool Prerequisites(Quest q, HashSet<uint> done, Dictionary<uint, byte> active)
@@ -278,92 +322,95 @@ internal sealed unsafe partial class QuestCatalog
         return count == 0 || (q.PreviousQuestJoin == 2 ? matched > 0 : count == matched);
     }
 
-    internal static CatalogQuest? Evaluate(Entry e, Profile p, Dictionary<uint, Entry> entries,
-        HashSet<uint> done, Dictionary<uint, byte> active, Dictionary<uint, bool> excluded, uint icon)
-    {
-        var row = e.Row;
-        var item = e.Item;
-        if (Excluded(e, p, entries, done, active, excluded)) return null;
-        var completed = done.Contains(item.Id);
-        var accepted = active.ContainsKey(item.Id);
-        var reason = completed ? "已完成" : accepted ? "已接取" : OfferReason(e, p, done, active, icon);
-        var pending = reason.Length == 0 && (item.Territory != p.Area || icon == 0);
-        return item with { Completed = completed, Accepted = accepted,
-            CanOffer = reason.Length == 0 && !pending, PendingOffer = pending,
-            Reason = !pending ? reason : item.Territory != p.Area ? "需在接取地图核实" : "尚未确认该任务的可接标记" };
-    }
-
-    private static string OfferReason(Entry e, Profile p, HashSet<uint> done, Dictionary<uint, byte> active, uint icon)
+    internal static CatalogQuest Evaluate(Entry e, Profile p, Dictionary<uint, Entry> entries,
+        HashSet<uint> done, Dictionary<uint, byte> active, Dictionary<uint, bool> excluded, uint icon, QuestSeries series)
     {
         var q = e.Row;
         var item = e.Item;
+        var completed = done.Contains(item.Id);
+        var accepted = active.ContainsKey(item.Id);
+        var jobs = CheckJobs(q, p);
+        if (completed || accepted) return item with
+        {
+            Completed = completed, Accepted = accepted, Reason = accepted ? "已接取" : "已完成",
+            EligibleJobs = jobs.Eligible, JobDetail = jobs.Detail
+        };
+        if (Excluded(e, p, entries, done, active, excluded, series))
+            return item with { Status = QuestStatus.Unobtainable, Reason = item.Expansion > p.Expansion ?
+                "超出角色资料片范围" : DifferentStart(q, p) ? "角色的起始城市或初始职业不符" :
+                q.QuestLock.Any(x => x.RowId != 0 && (done.Contains(x.RowId) || active.ContainsKey(x.RowId))) ?
+                "互斥任务已接取或已完成" : "角色无法取得此前置分支" };
+        item = item with { EligibleJobs = jobs.Eligible, JobDetail = jobs.Detail };
+
         if (item.IssuerName.Length == 0 || item.Position == default || !float.IsFinite(item.Position.LengthSquared()) ||
             q.IssuerLocation.ValueNullable is not { Type: 8 or 45 } level || level.Object.RowId != item.Issuer)
-            return "待确认发放人";
-        if (icon != 0 && icon == item.AvailableIcon) return "";
-        if (!Prerequisites(q, done, active)) return "前置任务未满足";
-        // LevelMax is the scaling cap of level-synced quests, not an acceptance limit.
-        if (p.Level < item.Level) return "等级不符";
-        if (q.ClassJobCategory0.RowId != 0 &&
-            q.ClassJobCategory0.ValueNullable is { } category && !Includes(category, p.Job)) return "职业不符";
-        if (q.GrandCompany.RowId != 0 && q.GrandCompany.RowId != p.Company ||
-            q.GrandCompanyRank.RowId > p.Rank) return "军队或军衔不符";
-        if (icon != 0) return "地图标记不可接";
-        if (q.Festival.RowId != 0 || q.FestivalBegin != 0 || q.FestivalEnd != 0) return "待确认活动开放";
-        if (q.DailyQuestPool != 0 || q.BeastTribe.RowId != 0 || q.RepeatIntervalType != 0 ||
-            q.IsHouseRequired || q.BellStart != 0 || q.BellEnd != 0 || q.SatisfactionNpc.RowId != 0 ||
-            q.InstanceContent.Any(x => x.RowId != 0)) return "待确认特殊条件";
-        return "";
-    }
+            return item with { PendingOffer = true, Reason = "待确认发放人" };
 
-    internal static uint MarkerId(uint group, uint item)
-    {
-        static uint Full(uint id) => id switch
+        // A local icon belongs to a specific quest and issuer location. Missing
+        // evidence is different from a marker explicitly showing it is locked.
+        var localIcon = item.Territory == p.Area ? icon : 0;
+        if (item.MatchesOfferIcon(localIcon) && jobs.Eligible.Length > 0 && jobs.Eligible[0] == p.Job)
+            return item with { CanOffer = true, MarkerConfirmed = true, Reason = "已核实接取地点与可接标记" };
+
+        var ordinary = Prerequisites(q, done, active);
+        if (!series.Ready(q.RowId, done))
         {
-            > 0 and <= 0xFFFF => 0x10000u | id,
-            > 0x10000 and <= 0x1FFFF => id,
-            _ => 0,
-        };
-        var id = Full(group == 0 ? item : group);
-        return item == 0 || id == Full(item) ? id : 0;
-    }
-
-    internal static bool AvailableHere(CatalogQuest quest, ushort area) =>
-        area != 0 && quest.Territory == area && quest.AvailableIcon != 0 &&
-        ReadMarkers(area).GetValueOrDefault((quest.Id, quest.IssuerLevel)) == quest.AvailableIcon;
-
-    internal static string MarkerReport(ushort area)
-    {
-        var map = NativeMap.Instance();
-        if (map == null || area == 0) return "地图尚未就绪";
-        var active = ReadMarkers(area);
-        var examples = string.Join("、", active.Take(4).Select(x => $"{x.Key.Id}/{x.Key.Level}/{x.Value}"));
-        return $"区域 {area} 原生未接标记组 {map->UnacceptedQuestMarkers.LongCount} 可核对 {active.Count} 任务/地点/图标 {examples}";
-    }
-
-    private static Dictionary<(uint Id, uint Level), uint> ReadMarkers(ushort area)
-    {
-        Dictionary<(uint Id, uint Level), uint> result = [];
-        var map = NativeMap.Instance();
-        if (map == null) return result;
-        ref var groups = ref map->UnacceptedQuestMarkers;
-        if (groups.LongCount is <= 0 or > 512 || groups.First.IsNull || groups.Last.IsNull) return result;
-        var node = groups.First;
-        for (int i = 0; i < groups.LongCount && !node.IsNull; i++, node = node.Value->Next)
-        {
-            ref var group = ref node.Value->Value;
-            ref var list = ref group.MarkerData;
-            if (!group.ShouldRender || list.First == null || list.Last < list.First ||
-                list.Last > list.End || list.Count is <= 0 or > 8) continue;
-            for (int j = 0; j < list.Count; j++)
-            {
-                ref var m = ref list[j];
-                if (m.LevelId == 0 || m.IconId == 0 || m.TerritoryTypeId != 0 && m.TerritoryTypeId != area) continue;
-                var id = MarkerId(group.ObjectiveId, m.ObjectiveId);
-                if (id != 0) result[(id, m.LevelId)] = m.IconId;
-            }
+            var missing = new List<string>();
+            foreach (var id in series.Requirements(q.RowId))
+                if (!done.Contains(id)) missing.Add($"「{entries.GetValueOrDefault(id)?.Item.Name ?? $"任务 #{id}"}」");
+            var need = series.Alternatives(q.RowId) ? "需完成任一额外前置" : "需完成额外前置";
+            var reason = need + string.Join("、", missing);
+            // Preserve a real job or level limit even when an additional
+            // storyline is missing. The tree still displays both requirements.
+            if (ordinary && jobs.Eligible.Length == 0)
+                return item with { Status = jobs.UnderLevel ? QuestStatus.Level : QuestStatus.Locked,
+                    Reason = (jobs.UnderLevel ? $"需达到 {item.Level} 级" : "职业不符") + "，另" + reason };
+            return item with { Status = QuestStatus.Prerequisite,
+                Reason = ordinary ? reason : $"前置任务未满足，另{reason}" };
         }
-        return result;
+        if (!ordinary) return item with { Status = QuestStatus.Prerequisite, Reason = "前置任务未满足" };
+        if (q.GrandCompany.RowId != 0 && q.GrandCompany.RowId != p.Company)
+            return item with { Reason = $"需加入{q.GrandCompany.ValueNullable?.Name.ToString() ?? "指定大国防联军"}" };
+        if (q.GrandCompanyRank.RowId > p.Rank)
+            return item with { Reason = $"军衔需达到第 {q.GrandCompanyRank.RowId} 级，当前第 {p.Rank} 级" };
+
+        if (jobs.Eligible.Length == 0)
+            return item with { Status = jobs.UnderLevel ? QuestStatus.Level : QuestStatus.Locked,
+                Reason = jobs.UnderLevel ? "等级不符" : "职业不符" };
+        if (series.CheckLinks(q.RowId, p.Progress?.Links) is { } unlock)
+            return item with { PendingOffer = unlock.Pending, Reason = unlock.Reason };
+        if (ExtraRequirements(q, p.Progress) is { } gate)
+            return item with { PendingOffer = gate.Pending, Reason = gate.Reason };
+        var needsJob = jobs.Eligible[0] != p.Job;
+        var red = localIcon != 0 && localIcon == OfferIcons(q).Locked;
+        if (localIcon != 0 && (!needsJob || !red)) return item with { Reason = "地图标记不可接" };
+        var pending = UnresolvedCondition(e, needsJob && red);
+        if (needsJob)
+            return pending != null ? item with { PendingOffer = true, Reason = pending } :
+                item with { Status = QuestStatus.SwitchJob, Reason = "切换符合条件的职业后复核" };
+        return pending != null ? item with { PendingOffer = true, Reason = pending } :
+            item with { CanOffer = true, Reason = "角色条件已满足，接取前还会核对现场标记和发放人" };
+    }
+
+    private static string? UnresolvedCondition(Entry entry, bool switchAtLock)
+    {
+        var q = entry.Row;
+        if (q.Festival.RowId != 0 || q.FestivalBegin != 0 || q.FestivalEnd != 0) return "待确认活动开放";
+        if (q.DailyQuestPool != 0 || q.RepeatIntervalType != 0) return "待确认本期接取资格";
+        if (q.IsHouseRequired) return "待确认住宅条件";
+        if (q.BellStart != 0 || q.BellEnd != 0) return "待确认任务开放时段";
+        if (q.SatisfactionNpc.RowId != 0) return q.SatisfactionLevel > 0 ?
+            $"待确认老主顾满意度是否达到 {q.SatisfactionLevel} 级" : "待确认老主顾解锁条件";
+        if (entry.Item.AvailableIcon == 0) return "缺少对应的可接图标，待核实接取方式";
+        // The four CN deep dungeon journals include floor-dependent steps.
+        // Unclassified unlocks may also use an entrance NPC as a service.
+        if (q.JournalGenre.RowId is >= 103 and <= 106) return "待核实深层迷宫进度与接取标记";
+        // A local red unlock for crafting/gathering (e.g. 70539) can
+        // suggest a job change, but never authorize a service interaction.
+        if (q.JournalGenre.RowId == 0 && q.EventIconType.RowId is 8 or 10 &&
+            !(switchAtLock && q.ClassJobCategory0.RowId == 35))
+            return "待核实特殊解锁任务的接取标记";
+        return null;
     }
 
     private static bool Includes(ClassJobCategory c, uint job) => job switch
@@ -374,6 +421,7 @@ internal sealed unsafe partial class QuestCatalog
         22 => c.DRG, 23 => c.BRD, 24 => c.WHM, 25 => c.BLM, 26 => c.ACN, 27 => c.SMN, 28 => c.SCH,
         29 => c.ROG, 30 => c.NIN, 31 => c.MCH, 32 => c.DRK, 33 => c.AST, 34 => c.SAM, 35 => c.RDM,
         36 => c.BLU, 37 => c.GNB, 38 => c.DNC, 39 => c.RPR, 40 => c.SGE, 41 => c.VPR, 42 => c.PCT,
+        43 => c.Unknown0, // CN ClassJobCategory 203 (驯兽师)
         _ => false,
     };
 }

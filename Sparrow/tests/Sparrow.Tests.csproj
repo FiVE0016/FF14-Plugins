@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Remove="Journey/**/*.cs;Atlas/**/*.cs" />
     <Compile Include="../Sparrow/RouteView.cs" />
+    <Compile Include="../Sparrow/LocalRequest.cs" />
     <Compile Include="../Sparrow/JumpEvidence.cs;../Sparrow/PluginActionScope.cs" />
     <Compile Include="../Sparrow/AtlasGuidance.cs" />
     <Compile Include="../Sparrow/AtlasLanding.cs;../Sparrow/RouteChange.cs;../Sparrow/AirTransfer.cs" />

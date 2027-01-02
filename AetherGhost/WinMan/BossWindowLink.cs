@@ -21,16 +21,21 @@ internal sealed class BossWindowLink(string owner, string name)
         (member.LiveName == Movement || member.LiveName.EndsWith(RebornMovementId, StringComparison.Ordinal) ||
          member.LiveName.EndsWith(BossRadarTabTitle.WindowId, StringComparison.Ordinal));
 
-    internal static void Refresh(Configuration config, IEnumerable<IExposedPlugin> installed)
+    internal static string? SoleProvider(IEnumerable<IExposedPlugin> installed)
     {
         string? active = null;
         foreach (var plugin in installed)
         {
             if (plugin == null || plugin.InternalName is not ("BossMod" or "BossModReborn") || !plugin.IsLoaded) continue;
-            if (active != null) { active = null; break; }
+            if (active != null) return null;
             active = plugin.InternalName;
         }
+        return active;
+    }
 
+    internal static void Refresh(Configuration config, IEnumerable<IExposedPlugin> installed)
+    {
+        var active = SoleProvider(installed);
         foreach (var group in config.Groups)
         foreach (var member in group.Members)
         {

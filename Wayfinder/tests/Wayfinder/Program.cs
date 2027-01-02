@@ -73,6 +73,18 @@ internal static partial class Program
         {
             using var game = new Lumina.GameData(offerPath, new Lumina.LuminaOptions
                 { DefaultExcelLanguage = Lumina.Data.Language.ChineseSimplified });
+            Run("新接任务与对话范围", Acceptance);
+            Run("接取后自动执行", StartAfterAcceptance);
+            Run("交互守卫", Interaction);
+            Run("前置任务规划", () => QuestPlanTests(game));
+            Run("任务职业切换", QuestJobTests);
+            Run("任务范围、清图与状态", QuestScopeTests);
+            Run("副本解锁现场标记", () => DutyMarkerTests(game));
+            Run("副本解锁与回执", () => DutyUnlockChecks(game));
+            Run("副本解锁对白及剧情选择", () => DutyScriptTests(game));
+            Run("受阻任务链折叠", () => QuestGroupTests(game));
+            Run("清图的现场入口优先级与回执", MapDutyTests);
+            Run("未接任务原生标记", OfferMarkerTests);
             Run("国服任务目录、标记与系列续接", () =>
                 CatalogCoverage(game, game.Excel.GetSheet<Lumina.Excel.Sheets.Quest>()));
             Run("多任务接取、回执与复核", OfferRecovery);

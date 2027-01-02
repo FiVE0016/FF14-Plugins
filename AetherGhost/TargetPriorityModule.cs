@@ -37,6 +37,7 @@ internal sealed class TargetPriorityModule : IDisposable
     private readonly PartySupport partySupport;
     private readonly BossTargetPriorityAdapter bossTarget;
     private readonly BossLoginFollow loginFollow;
+    private readonly BossDutyMovement dutyMovement;
     private readonly BossRotationTargetAdapter bossRotation;
     private readonly WrathActionTargetAdapter wrathAction;
     private readonly AutoDutyTargetPriorityAdapter dutyActions;
@@ -96,6 +97,7 @@ internal sealed class TargetPriorityModule : IDisposable
         adapters = new TargetPriorityAdapters(pi, log, wrathIpcAvailability);
         bossTarget = new BossTargetPriorityAdapter(pi, log);
         loginFollow = new BossLoginFollow(pi, commands, log, client.IsLoggedIn);
+        dutyMovement = BossDutyMovement.Create(pi, log, client.IsLoggedIn);
         bossRotation = new BossRotationTargetAdapter(pi, log, Capturing, EffectiveActionTarget, RouteBossAction, delayBossAction,
             combatAssistanceEnabled, pauseForInvincibility, routeAutomaticAttack,
             reserveTankInvulnerability: () => gameReady && framework.IsInFrameworkUpdateThread && ReserveTankInvulnerability);
@@ -200,6 +202,7 @@ internal sealed class TargetPriorityModule : IDisposable
     internal WrathTankTargetAdapter? AttackFilter { set => autoAttack.Combat = value; }
     internal bool TemporaryAttackTarget(ulong id) => autoAttack.Owns(id);
     internal string? LoginFollowStatus => loginFollow.Status;
+    internal string? DutyMovementStatus => dutyMovement.Status;
     internal bool Enabled => enabled;
     internal bool AttackWithoutTarget => preferences.Current.AttackWithoutTarget;
     internal bool PartySupportPriority => preferences.Current.PartySupportPriority;
@@ -470,12 +473,26 @@ internal sealed class TargetPriorityModule : IDisposable
             if (pvp && bossTarget.Ready) bossTarget.Dispose();
             var leavingPvp = wasPvp && !pvp;
             wasPvp = pvp;
-            loginFollow.Update(config.BossFollowSelfOnLogin, loggedIn, !pvp && !preferences.WaitForPreparation && client.TerritoryType != 0 &&
+            var waitForPreparation = loggedIn && !pvp && preferences.WaitForPreparation;
+            loginFollow.Update(config.BossFollowSelfOnLogin, loggedIn, !pvp && !waitForPreparation && client.TerritoryType != 0 &&
                 !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51]);
             var player = objects.LocalPlayer;
             gameReady = loggedIn && !pvp && player is { IsDead: false } &&
                         !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51];
             var playerId = player?.GameObjectId ?? 0;
+            var duty = loggedIn ? preferences.Countdown?.CurrentInstance ?? 0 : 0;
+            var movementTick = Environment.TickCount64;
+            var inScene = loggedIn && !pvp && client.TerritoryType != 0 && !condition[ConditionFlag.LoggingOut] &&
+                !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51] &&
+                player is { Address: not 0, ClassJob.IsValid: true };
+            var dead = inScene && (player!.IsDead || condition[ConditionFlag.Unconscious]);
+            var readyForMovement = inScene && !dead && player!.CurrentHp > 0 &&
+                !condition[ConditionFlag.WatchingCutscene] && !condition[ConditionFlag.WatchingCutscene78] &&
+                !condition[ConditionFlag.OccupiedInCutSceneEvent];
+            dutyMovement.ObserveLife(inScene ? new(duty, client.TerritoryType, playerId, player!.ClassJob.RowId) : default,
+                dead, readyForMovement && !waitForPreparation, movementTick);
+            dutyMovement.Update(duty, config.BossMovementOnDutyEntry, pvp, readyForMovement ? playerId : 0,
+                waitForPreparation, movementTick);
             if (travelOverridden && (!gameReady || !IsBorrowerActive(TargetBorrower.MappingTheRealm)))
                 travelOverridden = false;
             if ((state.Locked != 0 || state.Borrowed != null) &&

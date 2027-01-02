@@ -148,9 +148,9 @@ internal sealed partial class PvpWorldMap
                 DrawMiniLabels(draw, frame, cfg, mini, view, unit, viewport.WorkPos, viewport.WorkSize, miniLayers, combat);
             if (drawn && crystal && !large)
                 DrawCrystalControls(combat.Preferences, mini, unit, viewport.Pos, viewport.Size);
-            // An invalid or off-screen AreaMap may still report IsVisible.
-            // Only an actually drawn large map should take precedence.
-            if (sheet.IsCrystal && !blocked && !large)
+            // The global viewer blocks native replacement, but a standalone
+            // crystal disk remains visible. Only a drawn AreaMap takes precedence.
+            if (sheet.IsCrystal && !large)
             {
                 if (drawn) CrystalAreaInput(zone, cfg, mini);
                 if (crystalAreaOpen && crystalAreaZone == zone)
@@ -251,7 +251,8 @@ internal sealed partial class PvpWorldMap
         var em = Math.Clamp(radius / 6, Math.Min(9, unit), unit * 1.15f);
         var pen = Math.Clamp(unit * .09f, 1.2f, 2.2f);
         if (layers == null) draw.PushClipRect(center - half, center + half, true);
-        else if (!layers.Begin(draw, center - half, center + half, square)) return false;
+        else if (square ? !layers.Begin(draw, center - half, center + half) :
+                 !layers.BeginDisk(draw, center, radius)) return false;
         try
         {
             if (square) draw.AddRectFilled(center - half, center + half, colors.Canvas | 0xFF000000u);

@@ -101,6 +101,8 @@ p.Reset();
 Check(!p.Waiting(2720) && p.Rotation(2720) == 0 && p.TryStart(b, false, 2720), "fresh state after reset");
 
 DutyCountdownTests.Run(Check);
+BossDutyMovementTests.Run(Check);
+RevivalWindowTests.Run(Check);
 RaiseFlowTests.Run(Check);
 EvadePolicyTests.Run(Check);
 Console.WriteLine($"PvE auto-attack, duty countdown and raise policy tests passed ({checks} checks).");

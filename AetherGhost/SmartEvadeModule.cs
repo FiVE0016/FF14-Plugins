@@ -123,7 +123,9 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
     private void Update(IFramework sender)
     {
         var now = Environment.TickCount64;
-        if (disposed || now < nextPoll) return;
+        if (disposed || now < nextPoll && !automation.JustRaised) return;
+        // A raise must not inherit a pre-death dash, return target or idle poll.
+        if (automation.JustRaised && self != 0) Reset();
         nextPoll = now + 45;
         try
         {
@@ -148,6 +150,7 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
                 zone = client.TerritoryType;
                 job = me.ClassJob.RowId;
                 self = me.EntityId;
+                nextPoll = now;
                 return;
             }
             if (source == null || !source.TryGetTarget(out var assembly) || !EvadePolicy.Fresh(planAt, now))
@@ -177,7 +180,7 @@ internal sealed unsafe partial class SmartEvadeModule : IDisposable
                     Trace(now, reason);
                 return;
             }
-            if (!automation.CanPosition(true, out _) || priority.HasBorrowedTarget() || targets.SoftTarget != null)
+            if (!automation.CanPosition(true, out _, mechanic: !frame.Returning) || priority.HasBorrowedTarget() || targets.SoftTarget != null)
             {
                 Status = "让出收刀暂停、任务导航或临时支援。";
                 return;

@@ -471,7 +471,7 @@ foreach (var mode in new[] { RouteMode.Lead, RouteMode.OneStep, RouteMode.Contin
     Step(e, 1500, goals: [abroad]);
     Check(!e.Reroute(0, 2000) && e.Reroute(141, 2000) && e.Current(q, 1) && e.Steps == 0 &&
         e.Tick(q, 1, false, 141, remote, [abroad], 2700).Intent == Intent.Travel,
-        "组队后从中途所在地图重算，保留执行模式和原进度");
+        "从中途所在地图重算，保留执行模式和原进度");
     Check(e.Arrive(140, 9000), "跨区目标确认");
     Check(e.Tick(q2, 8, false, 140, npc.Position, [alternative], 9300).Intent == Intent.Wait, "抵达后不执行旧步骤");
     e.Tick(q2, 8, false, 140, npc.Position, [alternative], 9800);

@@ -489,7 +489,7 @@ internal sealed unsafe partial class QuestInteraction(IGameGui gui, IObjectTable
             return step.Wait("说话人与发放人不符", "Talk");
         var page = PageHash(talk);
         if (page == 0) return step.Wait("等待对白内容", "Talk");
-        var stable = step.Ready("talk", page, now);
+        var stable = step.Ready("talk", page, now, rapid);
         if (!rapid && !offerReading.Ready(step, page, now,
             PageDelay(page, speaker == step.Issuer.Name ? talk->AtkTextNode228 : talk->AtkTextNode220)))
             return step.Wait("阅读对白", "Talk", reading: true);
@@ -1106,7 +1106,9 @@ internal sealed unsafe partial class QuestInteraction(IGameGui gui, IObjectTable
         bool autoOffer, bool skipOffer, bool advance, bool rapid, bool skipMovie)
     {
         if (!accepting || skipOffer) return (advance, rapid, skipMovie, advance && !rapid);
-        return (autoOffer, false, false, autoOffer);
+        // A verified quest Talk uses the task-wide fast-forward setting.
+        // A normal introduction still keeps its separate movie policy.
+        return (autoOffer, rapid, false, autoOffer && !rapid);
     }
 
     internal const int DefaultReadingSpeed = 8, MinReadingSpeed = 2, MaxReadingSpeed = 30;
@@ -1724,12 +1726,13 @@ internal sealed unsafe partial class QuestInteraction(IGameGui gui, IObjectTable
             return !stopped;
         }
 
-        internal bool Ready(string name, int hash, long now, int delay, QuestAnswers.Reply? reply)
+        internal bool Ready(string name, int hash, long now, int delay, QuestAnswers.Reply? reply, bool rapid = false)
         {
             var key = (name, hash);
             if (candidate != key) { candidate = key; since = now; return false; }
-            if (last == key && reply is not { Attempt: > 0 } || now - since < delay ||
-                !Stable(false, now - since, now - submitted, reading: name == "Talk"))
+            var fast = rapid && name == "Talk";
+            if (last == key && reply is not { Attempt: > 0 } || !fast && now - since < delay ||
+                !Stable(fast, now - since, now - submitted, reading: name == "Talk"))
                 return false;
             if (reply is { } answer && !replies.Add((answer.Question, answer.Attempt))) return false;
             submitted = now;
@@ -1753,7 +1756,11 @@ internal sealed unsafe partial class QuestInteraction(IGameGui gui, IObjectTable
         return sheet.VisibleReply(labels, question, preference, out reply, cinematic);
     }
 
-    internal void PollFree(long now, bool advance, bool choose, int preference, bool movie)
+    internal static bool RapidTaskPage(bool skip, uint native, bool duty) =>
+        skip && (native is > 0x10000 and <= 0x1FFFF || native == 0 && duty);
+
+    internal void PollFree(long now, bool advance, bool choose, int preference, bool movie,
+        bool skip, ulong player, uint area)
     {
         if (!choose || preference == 0) Free.Sheet.ClearAttempt();
         if (Active || !InEvent || AcceptanceBlocker() != null)
@@ -1811,10 +1818,18 @@ internal sealed unsafe partial class QuestInteraction(IGameGui gui, IObjectTable
         if (page == 0) { Free.Pause(); return; }
         if (choose && Free.Sheet.AwaitingFeedback && Free.Quest != 0 && OfferEvent() == Free.Quest)
             Free.Sheet.Feedback(NodeText(box->AtkTextNode220), NodeText(box->AtkTextNode228), now);
-        if (!AutoPage(movie, false, advance)) { Free.Pause(); return; }
-        if (!Free.Ready("Talk", page, now, PageDelay(page, box->AtkTextNode228), null)) return;
+        // A manually opened quest or unlock conversation may have no
+        // running map session. Keep unrelated NPC chatter on its own setting.
+        var native = skip && !movie ? OfferEvent() : 0;
+        var duty = skip && !movie && native == 0 && player != 0 && area != 0 &&
+            ResolveUnlock(player, area, out var bound, out _) &&
+            (!duties.Active || duties.Owner == bound);
+        var rapid = RapidTaskPage(skip, native, duty);
+        if (!AutoPage(movie, rapid, advance)) { Free.Pause(); return; }
+        if (!Free.Ready("Talk", page, now, rapid ? 0 : PageDelay(page, box->AtkTextNode228), null, rapid)) return;
         if (!Advance(talk, page)) { Free.Pause(); return; }
-        if (Diagnostics?.Invoke() == true) log.Information("[WAYFINDER] 日常对话已翻页。");
+        if (Diagnostics?.Invoke() == true) log.Information(rapid
+            ? "[WAYFINDER] 已快速翻过手动开启的任务对白。" : "[WAYFINDER] 日常对话已翻页。");
     }
 
     private int FindChoice(QuestEntry quest, AtkUnitBase* icon, AtkUnitBase* text, AtkUnitBase* scene,

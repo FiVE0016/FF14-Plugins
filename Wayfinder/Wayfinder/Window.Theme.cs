@@ -6,54 +6,17 @@ namespace Wayfinder;
 
 public sealed partial class Plugin
 {
-    private enum View { Quests, All, Map, Settings, Manual }
+    private enum View { Quests, All, Map, Settings, Manual, Records }
     private View page;
     private int manualTab;
 
-    private static readonly (ImGuiCol Slot, Vector4 Value)[] Palette =
-    [
-        (ImGuiCol.WindowBg, new(.012f,.016f,.022f,.95f)),
-        (ImGuiCol.TitleBg, new(.031f,.031f,.035f,.98f)),
-        (ImGuiCol.TitleBgActive, new(.036f,.036f,.040f,1)),
-        (ImGuiCol.ChildBg, new(.035f,.041f,.052f,.965f)),
-        (ImGuiCol.PopupBg, new(.056f,.062f,.075f,.965f)),
-        (ImGuiCol.Text, new(.910f,.903f,.955f,1)),
-        (ImGuiCol.TextDisabled, new(.50f,.51f,.62f,1)),
-        (ImGuiCol.Border, new(.31f,.33f,.38f,.68f)),
-        (ImGuiCol.Separator, new(.31f,.33f,.38f,.68f)),
-        (ImGuiCol.Header, new(.28f,.20f,.42f,.74f)),
-        (ImGuiCol.HeaderHovered, new(.32f,.23f,.48f,.85f)),
-        (ImGuiCol.HeaderActive, new(.39f,.26f,.60f,.93f)),
-        (ImGuiCol.Button, new(.14f,.15f,.18f,.965f)),
-        (ImGuiCol.ButtonHovered, new(.30f,.22f,.45f,1)),
-        (ImGuiCol.ButtonActive, new(.42f,.27f,.67f,1)),
-        (ImGuiCol.FrameBg, new(.10f,.11f,.13f,.965f)),
-        (ImGuiCol.FrameBgHovered, new(.23f,.18f,.35f,1)),
-        (ImGuiCol.FrameBgActive, new(.31f,.21f,.51f,1)),
-        (ImGuiCol.CheckMark, new(.76f,.63f,1,1)),
-        (ImGuiCol.ScrollbarBg, new(.020f,.02f,.036f,.80f)),
-        (ImGuiCol.ScrollbarGrab, new(.28f,.25f,.38f,.88f)),
-        (ImGuiCol.ScrollbarGrabHovered, new(.43f,.36f,.60f,1)),
-        (ImGuiCol.ScrollbarGrabActive, new(.65f,.48f,.92f,1)),
-        (ImGuiCol.ResizeGrip, new(.51f,.38f,.84f,.38f)),
-        (ImGuiCol.ResizeGripHovered, new(.76f,.61f,1,.9f)),
-        (ImGuiCol.ResizeGripActive, new(.76f,.61f,1,1)),
-        (ImGuiCol.TableBorderLight, new(.34f,.32f,.41f,.46f)),
-        (ImGuiCol.PlotHistogram, new(.50f,.35f,.78f,1)),
-        (ImGuiCol.SliderGrab, new(.67f,.50f,.98f,1)),
-        (ImGuiCol.SliderGrabActive, new(.81f,.71f,1,1)),
-        (ImGuiCol.TextSelectedBg, new(.51f,.38f,.84f,.58f)),
-        (ImGuiCol.NavHighlight, new(.77f,.66f,1,1)),
-    ];
-
-    private static uint AccentInk => UiPaint.Ink(UiPart.Accent, 0xFFFFAABF);
-    private static uint TitleInk => UiPaint.Ink(UiPart.Title, 0xFFFCF8F7);
-    private static uint MutedInk => UiPaint.Ink(UiPart.Muted, 0xF2CAC0B8);
-    private static uint LightInk => UiPaint.Ink(UiPart.Text, 0xFFE1D9D8);
-    private static uint SelectedInk => UiPaint.Ink(UiPart.Selected, 0xEB693D4F);
-    private static uint HoverInk => UiPaint.Ink(UiPart.Hover, 0xCD533949);
-    private static uint RuleInk => UiPaint.Ink(UiPart.Border, 0xAB60544F);
-
+    private static readonly SuiteColors WindowColors = new(0xBFAAFF, 0x3D2F51, 0x9762F2);
+    private static uint AccentInk => UiPaint.Pack(WindowColors.Accent);
+    private static uint TitleInk => SuiteColors.TitleInk;
+    private static uint MutedInk => SuiteColors.MutedInk;
+    private static uint LightInk => SuiteColors.TextInk;
+    private static uint HoverInk => WindowColors.HoverInk;
+    private static uint RuleInk => SuiteColors.Rule;
     private static readonly (View Page, string Label, string Caption, string Number)[] Pages =
     [
         (View.Quests, "已接任务", "下一步目标与执行方式", "01"),
@@ -61,6 +24,7 @@ public sealed partial class Plugin
         (View.Map, "当前地图", "按接取地点查看任务", "03"),
         (View.Settings, "设置", "对话、交付与行程偏好", "04"),
         (View.Manual, "使用说明", "入门、版本与插件推荐", "05"),
+        (View.Records, "执行记录", "最近 100 条，最新记录在上方", "06"),
     ];
 
     private static readonly string BuildLabel = "v" + typeof(Plugin).Assembly.GetName().Version;
@@ -85,7 +49,7 @@ public sealed partial class Plugin
     private static void Mark(View view, Vector2 center, float em, uint ink)
     {
         var d = ImGui.GetWindowDrawList();
-        var weight = Math.Max(1.15f, em * .08f);
+        var weight = SuiteUi.IconStroke(ImGui.GetFontSize());
         Vector2 P(float x, float y) => center + new Vector2(x, y) * (em * .05f);
         void Stroke(float x1, float y1, float x2, float y2) => d.AddLine(P(x1, y1), P(x2, y2), ink, weight);
         switch (view)
@@ -116,6 +80,9 @@ public sealed partial class Plugin
                     d.AddCircle(P(knob, i * 7), em * .115f, ink, 12, weight);
                 }
                 break;
+            case View.Records:
+                ClockIcon(center, em, ink);
+                break;
             case View.Manual:
                 Stroke(-10,-3,0,-8); Stroke(0,-8,10,-3); Stroke(10,-3,0,2); Stroke(0,2,-10,-3);
                 Stroke(-6,-1,-6,5); Stroke(-6,5,0,8); Stroke(0,8,6,5); Stroke(6,5,6,-1);
@@ -127,7 +94,7 @@ public sealed partial class Plugin
     private static void ClockIcon(Vector2 center, float em, uint ink)
     {
         var draw = ImGui.GetWindowDrawList();
-        var weight = Math.Max(1.15f, em * .08f);
+        var weight = SuiteUi.IconStroke(ImGui.GetFontSize());
         draw.AddCircle(center, em * .46f, ink, 24, weight);
         draw.AddLine(center, center - Vector2.UnitY * (.29f * em), ink, weight);
         draw.AddLine(center, center + new Vector2(.21f, .14f) * em, ink, weight);
@@ -137,7 +104,7 @@ public sealed partial class Plugin
     {
         var d = ImGui.GetWindowDrawList();
         var unit = size / 24;
-        var stroke = Math.Max(1.15f, size * .078f);
+        var stroke = SuiteUi.IconStroke(ImGui.GetFontSize());
         for (var i = 0; i < 32; i++)
         {
             var angle = i * MathF.Tau / 32;
@@ -168,60 +135,12 @@ public sealed partial class Plugin
         }
         d.AddCircle(center, side * .43f, AccentInk, 36, 1.3f);
         Diamond(center, side * .32f, AccentInk);
-        Diamond(center, side * .20f, UiPaint.Ink(UiPart.Rail, 0xFF050403));
+        Diamond(center, side * .20f, UiPaint.Pack(SuiteColors.Rail));
     }
 
-    private static void Section(string text, string? help = null)
-    {
-        var em = ImGui.GetFontSize();
-        ImGui.Spacing();
-        var pos = ImGui.GetCursorScreenPos();
-        var end = pos.X + ImGui.GetContentRegionAvail().X;
-        var draw = ImGui.GetWindowDrawList();
-        draw.AddRectFilled(Pixel(pos), Pixel(pos + new Vector2(Math.Max(2, em * .17f), em)), AccentInk);
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + .67f * em);
-        ImGui.TextColored(Gold, text);
-        if (help != null) Help(help);
-        var left = ImGui.GetItemRectMax().X + em * .70f;
-        if (end > left)
-            draw.AddLine(new(left, pos.Y + .50f * em), new(end, pos.Y + .50f * em), RuleInk);
-        ImGui.Spacing();
-    }
+    private static void Section(string text, string? help = null) =>
+        SuiteUi.Section(text, WindowColors.Accent, RuleInk, help == null ? null : () => Help(help));
 
-    // The label and switch share one item for mouse and keyboard navigation.
-    // Use an ordinary text item so accessibility and ImGui text logs retain it.
-    private static bool Switch(string label, ref bool value)
-    {
-        var em = ImGui.GetFontSize();
-        var start = ImGui.GetCursorScreenPos();
-        var height = MathF.Ceiling(em * 1.48f);
-        var size = ImGui.CalcTextSize(label);
-        var width = Math.Min(ImGui.GetContentRegionAvail().X, 2.66f * em + size.X);
-        ImGui.PushStyleColor(ImGuiCol.Button, Vector4.Zero);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Vector4.Zero);
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, Vector4.Zero);
-        bool toggle;
-        try { toggle = ImGui.Button("##switch" + label, new Vector2(width, height)); }
-        finally { ImGui.PopStyleColor(3); }
-        if (toggle) value = !value;
-        var hover = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-        var d = ImGui.GetWindowDrawList();
-        var r = em * .54f;
-        var top = start + new Vector2(0, height * .5f - r);
-        var end = top + new Vector2(2.05f * em, 2 * r);
-        var track = value ? UiPaint.Color(UiPart.ToggleOn, new(.57f,.37f,.91f,1)) :
-            UiPaint.Color(UiPart.ToggleOff, new(.15f,.15f,.18f,1));
-        var rim = hover ? UiPaint.Color(UiPart.Hover, new(.78f,.69f,1f,1)) :
-            UiPaint.Color(UiPart.Border, value ? new(.76f,.60f,1,.7f) : new(.40f,.39f,.47f,.74f));
-        d.AddRectFilled(top, end, ImGui.GetColorU32(track), r);
-        d.AddRect(top, end, ImGui.GetColorU32(rim), r);
-        d.AddCircleFilled(new(value ? end.X - r : top.X + r, top.Y + r),
-            r * .70f, ImGui.GetColorU32(UiPaint.Color(UiPart.Knob, value || hover ?
-                new(.92f,.88f,.99f,1) : new(.71f,.70f,.79f,1))), 20);
-        var after = ImGui.GetCursorScreenPos();
-        ImGui.SetCursorScreenPos(Pixel(start + new Vector2(2.65f * em, (height - size.Y) * .5f)));
-        ImGui.TextUnformatted(label);
-        ImGui.SetCursorScreenPos(after);
-        return toggle;
-    }
+    private static bool Switch(string label, ref bool value) =>
+        SuiteUi.Toggle(label, ref value, WindowColors.Accent, WindowColors.ToggleOn, SuiteColors.ToggleOff);
 }

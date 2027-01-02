@@ -6,6 +6,7 @@
     <Compile Include="../../WorldVisitCatalog.cs;../../PinyinOrder.cs" LinkBase="Shared" />
     <Compile Include="../../Wayfinder/DeliveryRequirements.cs;../../Wayfinder/ProcurementPolicy.cs" LinkBase="Wayfinder" />
     <Compile Include="../../Wayfinder/QuestInteraction.Windows.cs" LinkBase="Wayfinder" />
+    <Compile Include="../../Wayfinder/QuestInteraction.DutyDialogue.cs" LinkBase="Wayfinder" />
     <Compile Include="../../Wayfinder/HudRecovery.cs" LinkBase="Wayfinder" />
     <Compile Include="../../Wayfinder/QuestInteraction.Offers.cs" LinkBase="Wayfinder" />
     <Compile Include="../../Wayfinder/QuestInteraction.OfferWindows.cs" LinkBase="Wayfinder" />

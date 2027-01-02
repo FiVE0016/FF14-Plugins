@@ -8,6 +8,7 @@ namespace LocalToolkit.WinMan;
 internal sealed partial class WindowManagerModule
 {
     private static readonly string DisplayVersion = typeof(WindowManagerModule).Assembly.GetName().Version?.ToString() ?? "";
+    private static readonly string BuildLabel = "v" + DisplayVersion;
     private readonly ToolboxPreferences? preferences;
     internal static readonly string[] WindowTabs = ["窗口与组合", "行为设置", "选项卡顺序", "界面层级", "窗口检查"];
     // Keep persisted/tab routing IDs stable while displaying the new tab in pinyin order.
@@ -31,11 +32,7 @@ internal sealed partial class WindowManagerModule
         var em = Em;
         var focus = focusRequested;
         focusRequested = false;
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, em * .27f);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, em * .18f);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        try
+        using (new SuiteUi.Style(em))
         {
             var shown = BeginSettingsWindow(ref open, focus, preferences?.Current.MouseClickThrough == true);
             try
@@ -44,10 +41,10 @@ internal sealed partial class WindowManagerModule
                 var root = ImGuiP.GetCurrentWindow();
                 var available = ImGui.GetContentRegionAvail();
                 // A very short window also uses the menu so every page stays reachable.
-                var wide = available.X >= em * 46 && available.Y >= em * 26;
+                var wide = SuiteUi.Wide(available, em);
                 if (wide)
                 {
-                    var width = Math.Clamp(available.X * .198f, em * 12.8f, em * 15.8f);
+                    var width = SuiteUi.RailWidth(available.X, em);
                     ImGui.PushStyleColor(ImGuiCol.ChildBg, ToolboxUi.Rail);
                     var rail = ImGui.BeginChild("##navigation", new Vector2(width, 0), false, FixedPane);
                     try { if (rail) DrawRail(em); }
@@ -61,36 +58,30 @@ internal sealed partial class WindowManagerModule
             }
             finally { WindowMouse.Finish(); ImGui.End(); }
         }
-        finally { ImGui.PopStyleVar(4); }
     }
 
     private void DrawBody(ImGuiWindowPtr root, float em, bool wide)
     {
         var pos = ImGui.GetCursorScreenPos();
         var size = ImGui.GetContentRegionAvail();
-        var inset = Math.Clamp(size.X * .027f, em * .7f, em * 1.7f);
-        var shortWindow = size.Y < 23 * em;
-        var row = Math.Max(ImGui.GetFrameHeight() + .72f * em, 2.36f * em);
-        var bar = wide ? Math.Max(row, Math.Clamp(size.Y * .072f, 2.85f * em, 3.45f * em)) : row * 2;
-        var foot = (shortWindow ? 1.85f : 2.2f) * em;
-        var hero = wide ? Math.Clamp(size.Y * .076f, 2.35f * em, 3.45f * em) : 0;
+        var layout = SuiteUi.Measure(pos, size, em, wide);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .73f));
-        try { DrawToolbar(root, pos, size.X, bar, inset, em, wide); }
+        try { DrawToolbar(root, pos, size.X, layout, em, wide); }
         finally { ImGui.PopStyleVar(); }
         if (!open) return;
-        if (wide) DrawHeading(pos + new Vector2(0, bar), size.X, hero, inset, em);
+        if (wide) DrawHeading(pos + new Vector2(0, layout.Bar), size.X, layout.Heading, layout.Inset, em);
 
-        var top = pos + new Vector2(inset, bar + hero + (wide ? .12f : .58f) * em);
-        var bottom = pos.Y + size.Y - foot;
+        var top = layout.Content;
         ImGui.SetCursorScreenPos(top);
         if (commandNotice != null) ImGui.TextWrapped(commandNotice);
         if (favoriteError != null) ImGui.TextWrapped(favoriteError);
         if (appearanceError != null) ImGui.TextWrapped(appearanceError);
         top.Y = ImGui.GetCursorScreenPos().Y;
-        var area = new Vector2(size.X - 2 * inset, Math.Max(em * 2, bottom - top.Y - em * .58f));
+        var area = layout.Area;
+        area.Y = Math.Max(em * 2, area.Y - (top.Y - layout.Content.Y));
         var listing = Listing;
         var id = listing ? "##find" : $"##page{(int)page}.{windowTab}";
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .9f));
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, SuiteUi.PanelPadding(em));
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, 1f);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ToolboxUi.Surface);
         var content = ImGui.BeginChild(id, area, true);
@@ -106,7 +97,7 @@ internal sealed partial class WindowManagerModule
         }
         finally { ImGui.EndChild(); ImGui.PopStyleColor(); ImGui.PopStyleVar(2); }
 
-        DrawFooter(new Vector2(pos.X, bottom), size.X, foot, inset, em, wide);
+        DrawFooter(layout, em, wide);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.8f * em));
         try { DrawAppearance(); }
         finally { ImGui.PopStyleVar(); }
@@ -114,7 +105,6 @@ internal sealed partial class WindowManagerModule
 
     private void DrawHeading(Vector2 start, float width, float height, float pad, float em)
     {
-        var draw = ImGui.GetWindowDrawList();
         var query = !string.IsNullOrWhiteSpace(search);
         var title = query ? "搜索结果" : MenuTitle(favorites ? null : page);
         var hint = query ? "按回车打开首项" : favorites ? "常用功能与快捷入口" : page switch
@@ -133,29 +123,8 @@ internal sealed partial class WindowManagerModule
             ToolPage.Maintenance => "运行状态、性能与诊断",
             _ => "功能说明与操作方法",
         };
-        var end = start + new Vector2(width, height);
-        var text = start + new Vector2(pad + .65f * em, .5f * height);
-        var left = text.X + ImGui.CalcTextSize(title).X + 1.28f * em;
-        var subWidth = ImGui.CalcTextSize(hint).X;
-        var showSub = left + subWidth <= end.X - pad;
-        var patternX = Math.Max(left + (showSub ? subWidth : 0) + em, start.X + width * .55f);
-        draw.PushClipRect(start, end, true);
-        try
-        {
-            var tint = UiPaint.Ink(UiPart.Decoration, ToolboxUi.Backdrop((Ice & 0xFFFFFF) | 0x9E000000));
-            draw.AddRectFilledMultiColor(start, end, 0, WithOpacity(tint, .19f), 0, 0);
-            if (end.X - patternX >= 3 * em)
-                DrawContours(new(patternX, start.Y), end, tint);
-            draw.AddRectFilled(new(start.X + pad, text.Y - .5f * em),
-                new(start.X + pad + .17f * em, text.Y + .5f * em), Ice);
-            Label(text, title, White, width - 2 * pad);
-            if (showSub)
-            {
-                draw.AddCircleFilled(new(left - .62f * em, text.Y), .085f * em, Ice, 8);
-                Label(new(left, text.Y), hint, Muted, end.X - left);
-            }
-        }
-        finally { draw.PopClipRect(); }
+        var tint = UiPaint.Ink(UiPart.Decoration, ToolboxUi.Backdrop((Ice & 0xFFFFFF) | 0x9E000000));
+        SuiteUi.Heading(start, width, height, pad, em, title, hint, Ice, White, Muted, tint, DrawContours);
     }
 
     private static uint WithOpacity(uint color, float fraction) =>

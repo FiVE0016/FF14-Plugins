@@ -31,7 +31,7 @@ public sealed partial class Plugin
 
     private bool ChangeEndpoint(Vector3 here,Vector3 point,long now)
     {
-        if (route==null || padSearch!=null ||
+        if (route==null || padSearch!=null || transfer is { LandAtFlag:true } ||
             transfer is { Stage:not (AirTransfer.Step.Direct or AirTransfer.Step.WalkIn) }) return false;
         if (route.Goal==point) return true;
         if (!route.MoveGoal(here,point,risk,now)) return false;
@@ -71,7 +71,10 @@ public sealed partial class Plugin
             terrain.Nearest(point,0,.25f)!=null && Covered(point);
     }
 
-    private static readonly Vector3 Hover=Vector3.UnitY*2.2f;
+    private bool FlagOnGround => !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving] &&
+        !flags[ConditionFlag.Swimming] && !flags[ConditionFlag.Jumping] && !flags[ConditionFlag.Jumping61] &&
+        terrain.DryFooting(position);
+
     private bool Covered(Vector3 foot) =>
         scene.Cast(foot+Vector3.UnitY*.12f,Vector3.UnitY,5,out var hit) && hit!=null;
 
@@ -79,8 +82,8 @@ public sealed partial class Plugin
     {
         if (terrain.Nearest(point,0,.45f) is not { } foot || !terrain.DryFooting(foot) ||
             !scene.Cast(foot+Vector3.UnitY*.12f,Vector3.UnitY,5,out var hit) || hit!=null ||
-            !terrain.Clear(foot,foot+Hover,TravelMode.Flight) ||
-            !terrain.Clear(foot+Hover,foot,TravelMode.Flight)) return null;
+            !terrain.Clear(foot,foot+AirTransfer.Hover,TravelMode.Flight) ||
+            !terrain.Clear(foot+AirTransfer.Hover,foot,TravelMode.Flight)) return null;
         return foot;
     }
 
@@ -144,7 +147,7 @@ public sealed partial class Plugin
             return;
         }
         if (plan.Departing) TransferLeg(plan.Pad,.5f,TravelMode.Ground,now,"步行离开遮挡，准备起飞");
-        else TransferLeg(plan.Pad+Hover,.5f,TravelMode.Flight,now,"接近落脚点，保留原终点");
+        else TransferLeg(plan.Pad+AirTransfer.Hover,.5f,TravelMode.Flight,now,"接近落脚点，保留原终点");
     }
 
     private bool TickTransfer(long now,bool flying,bool landed)
@@ -155,14 +158,24 @@ public sealed partial class Plugin
         if (plan.Stage==AirTransfer.Step.WalkIn) return false;
         if (plan.Stage is AirTransfer.Step.Approach or AirTransfer.Step.Descend)
         {
-            if (!flying)
+            if (!flying || plan.GroundCheckAt!=null)
             {
-                if (!flags[ConditionFlag.Diving] && plan.Touchdown(position,false,terrain.DryFooting(position)))
+                bool grounded=plan.LandAtFlag ? FlagOnGround : !flags[ConditionFlag.Diving] && terrain.DryFooting(position);
+                if (plan.Touchdown(position,flying,grounded))
                 {
                     plan.Stage=AirTransfer.Step.WalkIn;
                     wasFlying=false;
                     if(personal!=null) personal.Mode=TravelMode.Ground;
                     TransferLeg(plan.Goal,plan.Radius,TravelMode.Ground,now,"已核实着陆，步行至原终点");
+                }
+                else if (plan.LandAtFlag && plan.AtPad(position) &&
+                    !flags[ConditionFlag.Diving] && !flags[ConditionFlag.Swimming] &&
+                    now-(plan.GroundCheckAt??=now)<600)
+                {
+                    // Flight may clear just before the last falling frame. Wait
+                    // at the pad without steering or sending another jump.
+                    drive.Pause();
+                    message="等待旗标落脚点的地面确认";
                 }
                 else Finish(Phase.Failed,"未在预定地面着陆，停止飞行导航");
                 return true;
@@ -175,8 +188,18 @@ public sealed partial class Plugin
                 Finish(drive.Manual?Phase.Cancelled:Phase.Failed,drive.Status);
             return true;
         }
-        if (landed || plan.Stage!=AirTransfer.Step.Direct || Vector3.Distance(position,plan.Goal)<=plan.Radius)
+        if (landed || plan.Stage!=AirTransfer.Step.Direct ||
+            !plan.LandAtFlag && Vector3.Distance(position,plan.Goal)<=plan.Radius)
             return false;
+        if (plan.LandAtFlag && !flying && drive.JumpSent &&
+            Vector3.Distance(position,route.Goal)<=route.Tolerance)
+        {
+            // A short first jump can briefly enter the approach sphere.
+            // Let TakeOff finish its bounded jump sequence before testing arrival.
+            if (!drive.Aim(position,route.Goal,TravelMode.Flight))
+                Finish(drive.Manual?Phase.Cancelled:Phase.Failed,drive.Status);
+            return true;
+        }
         if (padSearch is { } job)
         {
             if (!job.IsCompleted && now-plan.Since<500) return true;
@@ -210,6 +233,18 @@ public sealed partial class Plugin
         if (flying && !plan.CheckedArrival && now>=plan.ProbeAt &&
             Vector3.DistanceSquared(position,plan.Goal)<55*55)
         {
+            if (plan.LandAtFlag)
+            {
+                // Already flying to the hover point. Check even open terrain,
+                // or find a connected alternative for a covered destination.
+                if (VerifyPad(plan.Goal) is { } pad && risk.Cost(pad+AirTransfer.Hover,pad)<=.001f)
+                {
+                    plan.ApproachFlag(pad,now);
+                    return false;
+                }
+                NeedPads(plan,false,now);
+                return true;
+            }
             plan.ProbeAt=now+400;
             if (terrain.Nearest(plan.Goal,0,.45f) is { } ground &&
                 scene.Cast(ground+Vector3.UnitY*.12f,Vector3.UnitY,5,out var hit))
@@ -228,8 +263,17 @@ public sealed partial class Plugin
 
     private bool ContinueTransfer(long now,bool flying)
     {
-        if (transfer is not { } plan || route==null ||
-            plan.Stage is not (AirTransfer.Step.WalkOut or AirTransfer.Step.Approach)) return false;
+        if (transfer is not { } plan || route==null) return false;
+        if (plan.LandAtFlag && route.State==Phase.Arrived &&
+            plan.Stage is AirTransfer.Step.Direct or AirTransfer.Step.WalkIn)
+        {
+            if (plan.Stage==AirTransfer.Step.WalkIn && FlagOnGround &&
+                Vector3.Distance(position,plan.Goal)<=plan.Radius)
+                Finish(Phase.Arrived,"已核实到达旗标地面");
+            else Finish(Phase.Failed,"未核实到达旗标地面，停止导航");
+            return true;
+        }
+        if (plan.Stage is not (AirTransfer.Step.WalkOut or AirTransfer.Step.Approach)) return false;
         if (flying==plan.Departing || !flags[ConditionFlag.Mounted] || flags[ConditionFlag.Diving])
         { Finish(Phase.Failed,"起降状态已变化，停止接续"); return true; }
         if (route.State!=Phase.Arrived || VerifyPad(plan.Departing?position:plan.Pad)==null)
@@ -242,7 +286,7 @@ public sealed partial class Plugin
             plan.CheckedDeparture=true;
             plan.WaitingSince=0;
             plan.Stage=AirTransfer.Step.Direct;
-            TransferLeg(plan.Goal,plan.Radius,TravelMode.Flight,now,"已离开遮挡，复核起飞路线");
+            TransferLeg(plan.FlightGoal,plan.FlightRadius,TravelMode.Flight,now,"已离开遮挡，复核起飞路线");
         }
         else
         {

@@ -42,11 +42,7 @@ internal sealed partial class DredgenWindow
             ImGui.SetNextWindowFocus();
             focus = false;
         }
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-        ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, em * .27f);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, em * .18f);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        try
+        using (new SuiteUi.Style(em))
         {
             var shown = ImGui.Begin(Title, ref open, FixedPane | ImGuiWindowFlags.NoTitleBar |
                 WindowMouse.Flags(preferences.Current.MouseClickThrough));
@@ -56,10 +52,10 @@ internal sealed partial class DredgenWindow
                 var root = ImGuiP.GetCurrentWindow();
                 var available = ImGui.GetContentRegionAvail();
                 // A very short window also uses the menu so every page stays reachable.
-                var wide = available.X >= em * 46 && available.Y >= em * 22;
+                var wide = SuiteUi.Wide(available, em);
                 if (wide)
                 {
-                    var width = Math.Clamp(available.X * .198f, em * 12.8f, em * 15.8f);
+                    var width = SuiteUi.RailWidth(available.X, em);
                     ImGui.PushStyleColor(ImGuiCol.ChildBg, ToolboxUi.Rail);
                     var rail = ImGui.BeginChild("##nav", new Vector2(width, 0), false, FixedPane);
                     try { if (rail) DrawRail(em); }
@@ -73,39 +69,33 @@ internal sealed partial class DredgenWindow
             }
             finally { WindowMouse.Finish(); ImGui.End(); }
         }
-        finally { ImGui.PopStyleVar(4); }
     }
 
     private void DrawBody(ImGuiWindowPtr root, float em, bool wide)
     {
         var pos = ImGui.GetCursorScreenPos();
         var size = ImGui.GetContentRegionAvail();
-        var inset = Math.Clamp(size.X * .027f, em * .7f, em * 1.7f);
-        var shortWindow = size.Y < 23 * em;
-        var row = Math.Max(ImGui.GetFrameHeight() + .72f * em, 2.36f * em);
-        var bar = wide ? Math.Max(row, Math.Clamp(size.Y * .072f, 2.85f * em, 3.45f * em)) : row * 2;
-        var foot = (shortWindow ? 1.85f : 2.2f) * em;
-        var hero = wide ? Math.Clamp(size.Y * .076f, 2.35f * em, 3.45f * em) : 0;
+        var layout = SuiteUi.Measure(pos, size, em, wide);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .73f));
-        try { DrawToolbar(root, pos, size.X, bar, inset, em, wide); }
+        try { DrawToolbar(root, pos, size.X, layout, em, wide); }
         finally { ImGui.PopStyleVar(); }
         if (!open) return;
-        if (wide) DrawHeading(pos + new Vector2(0, bar), size.X, hero, inset, em);
+        if (wide) DrawHeading(pos + new Vector2(0, layout.Bar), size.X, layout.Heading, layout.Inset, em);
 
-        var top = pos + new Vector2(inset, bar + hero + (wide ? .12f : .58f) * em);
-        var bottom = pos.Y + size.Y - foot;
+        var top = layout.Content;
         ImGui.SetCursorScreenPos(top);
         if (saveError != null)
         {
             ImGui.TextWrapped(saveError);
             top.Y = ImGui.GetCursorScreenPos().Y;
         }
-        var area = new Vector2(size.X - 2 * inset, Math.Max(em * 2, bottom - top.Y - em * .58f));
+        var area = layout.Area;
+        area.Y = Math.Max(em * 2, area.Y - (top.Y - layout.Content.Y));
         var listing = Listing;
         var page = MaintenancePanel.ActivePage;
         var id = listing ? "##results" : view == View.Manual ? "##manual" : $"##battle{(int)page}";
         var panel = listing || view == View.Manual || page is not (Page.Tactics or Page.Map);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(em * .9f));
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, SuiteUi.PanelPadding(em));
         ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, 1f);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, panel ? ToolboxUi.Surface : Vector4.Zero);
         var visible = ImGui.BeginChild(id, area, panel);
@@ -132,7 +122,7 @@ internal sealed partial class DredgenWindow
         }
         finally { ImGui.EndChild(); ImGui.PopStyleColor(); ImGui.PopStyleVar(2); }
 
-        DrawFooter(new Vector2(pos.X, bottom), size.X, foot, inset, em, wide);
+        DrawFooter(layout, em, wide);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.8f * em));
         try
         {
@@ -157,18 +147,13 @@ internal sealed partial class DredgenWindow
         var pos = ImGui.GetCursorScreenPos();
         var size = ImGui.GetContentRegionAvail();
         var draw = ImGui.GetWindowDrawList();
-        var pad = em * .64f;
+        var nav = SuiteUi.Rail(size.Y, em, 3, Navigation.Length);
+        var (pad, brand, _, section, row, compact) = nav;
         var left = pos.X + pad;
         var right = pos.X + size.X - pad;
-        var compact = size.Y < 30 * em;
-        var brand = Math.Clamp(size.Y * .117f, em * 2.6f, em * 5.3f);
-        var foot = (compact ? 2.55f : 4.35f) * em;
-        var section = compact ? .38f * em : Math.Min(em * 2.14f, size.Y * .046f);
-        var row = Math.Min(3.42f * em, (size.Y - brand - foot - 3 * section - em * .6f) / Navigation.Length);
-        var bottom = pos.Y + size.Y;
         var brandY = pos.Y + brand * .5f;
         draw.AddRectFilledMultiColor(pos, pos + new Vector2(size.X, brand),
-            Surface(UiPart.Decoration, Skin.Pressed, 86), Surface(UiPart.Decoration, Skin.Hover, 48), 0, 0);
+            Surface(UiPart.Decoration, Skin.Selection, 86), Surface(UiPart.Decoration, Skin.Badge, 48), 0, 0);
         draw.AddLine(pos + new Vector2(size.X - 1, 0), pos + size - Vector2.UnitX, Line);
         draw.AddLine(new(left, pos.Y + brand), new(right, pos.Y + brand), Line);
         var iconSize = Math.Min(brand * .72f, size.X * .25f);
@@ -179,7 +164,7 @@ internal sealed partial class DredgenWindow
         if (!compact)
         {
             var legend = ImGui.CalcTextSize(Skin.Legend).X <= right - wordmark ? Skin.Legend : Skin.Name;
-            Text(new(wordmark, brandY + .65f * em), legend, UiPaint.Ink(UiPart.Muted, DredgenTheme.Ink(Skin.Highlight)));
+            Text(new(wordmark, brandY + .65f * em), legend, Muted);
         }
 
         var y = pos.Y + brand + .13f * em;
@@ -187,13 +172,13 @@ internal sealed partial class DredgenWindow
         {
             if (GroupStart(page) is { } group)
             {
-                var baseY = y + section * .54f;
+                var baseY = MathF.Round(y + section * .54f);
                 if (!compact)
                 {
                     var label = left + .65f * em;
                     Text(new(label, baseY), group, Muted);
                     var rule = label + ImGui.CalcTextSize(group).X + .68f * em;
-                    draw.AddLine(new(rule, baseY), new(right - .56f * em, baseY), Surface(UiPart.Border, Skin.Border, 118));
+                    draw.AddLine(new(rule, baseY), new(right - .56f * em, baseY), Line);
                 }
                 else if (page != Page.Jobs)
                     draw.AddLine(new(left + .55f * em, baseY), new(right - .55f * em, baseY), Line);
@@ -203,35 +188,21 @@ internal sealed partial class DredgenWindow
             var end = new Vector2(right, y + row * .91f);
             if (Hit("##page" + number, start, end - start)) SelectPage(page);
             var active = IsSelected(page);
-            var hover = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-            var mid = (start.Y + end.Y) * .5f;
-            if (active)
-            {
-                draw.AddRectFilled(start, end, Surface(UiPart.Selected, Skin.Pressed, 216), .24f * em);
-                draw.AddRectFilled(new(start.X, mid - row * .28f), new(start.X + .19f * em, mid + row * .28f), Accent, .1f * em);
-            }
-            else if (hover) draw.AddRectFilled(start, end, Surface(UiPart.Hover, Skin.Hover, 180), .24f * em);
-            Icon(icon, new(left + 1.3f * em, mid), 1.12f * em, active ? Accent : hover ? White : Soft);
-            var labelX = left + 2.49f * em;
-            var numberX = right - .38f * em - ImGui.CalcTextSize(number).X;
-            Text(new(labelX, mid), name, active || hover ? White : Soft);
-            if (labelX + ImGui.CalcTextSize(name).X + .32f * em <= numberX)
-                Text(new(numberX, mid), number, active ? White : Muted);
+            var hover = SuiteUi.Highlighted();
+            var anchor = SuiteUi.NavRow(start, end, em, name, number, active, hover,
+                ToolboxUi.Colors,
+                Accent, Soft, White, Muted);
+            Icon(icon, anchor, 1.12f * em, active ? Accent : hover ? White : Soft);
             y += row;
         }
 
-        var quickSize = new Vector2(right - left - ToolboxHelp.InlineWidth, (compact ? 1.85f : 2.16f) * em);
-        var quickPos = new Vector2(left, bottom - foot + .23f * em);
-        draw.AddLine(new(left, bottom - foot - .17f * em), new(right, bottom - foot - .17f * em), Line);
-        if (Hit("##quick", quickPos, quickSize)) ToggleQuick();
-        var tint = combat.QuickOpen ? Accent : ImGui.IsItemHovered() ? White : Soft;
-        draw.AddRectFilled(quickPos, quickPos + quickSize, Surface(UiPart.Button, Skin.Raised, 183), .22f * em);
-        draw.AddRect(quickPos, quickPos + quickSize, combat.QuickOpen ? Accent : Line, .22f * em);
-        var midY = quickPos.Y + quickSize.Y * .5f;
-        var quickCenter = quickPos.X + quickSize.X * .5f;
-        Icon(Glyph.Window, new(quickCenter - 2.26f * em, midY), em, tint);
-        Text(new(quickCenter + .76f * em, midY), "战斗小窗", tint, center: true);
+        var (quickPos, quickSize) = SuiteUi.DrawRailFooter(pos, size, nav, em, BuildLabel, Line, Muted);
+        if (SuiteUi.Shortcut("##quick", quickPos, quickSize)) ToggleQuick();
+        var highlighted = SuiteUi.Highlighted();
+        var tint = combat.QuickOpen || highlighted ? White : Soft;
+        var iconCenter = SuiteUi.ShortcutLabel(quickPos, quickSize, em, "战斗小窗",
+            ToolboxUi.Colors.ControlFill(combat.QuickOpen, highlighted, SuiteColors.Button), combat.QuickOpen ? Accent : Line, tint);
+        Icon(Glyph.Window, iconCenter, em, combat.QuickOpen ? Accent : tint);
         ToolboxHelp.Inline(ToolboxHelp.QuickPanel);
-        if (!compact) Text(new(left + .55f * em, bottom - em * .97f), "v" + Version, Muted);
     }
 }

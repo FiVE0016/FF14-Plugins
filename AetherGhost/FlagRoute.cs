@@ -9,6 +9,20 @@ internal static class FlagRoute
     internal const int Inherit = 0, Roulette = -1;
     internal const float Radius = 4.75f; // Leave a margin inside the 5m arrival check.
 
+    // Estimates for local legs only. Compare the two approaches and the transfer overhead,
+    // then let the game re-quote any paid request before submitting it.
+    internal static float MoveSeconds(float meters, bool ride, bool fly, bool mounted)
+    {
+        if (meters <= Radius) return 0;
+        if (!ride || !mounted && !fly && meters <= 35) return meters / 6f;
+        return (mounted ? 0f : 1.5f) + (fly ? .8f + meters / 20f : meters / 10f);
+    }
+
+    internal static bool LocalCrystal(Wayfinder.AetheryteQuote quote, uint origin, int fare) =>
+        origin != 0 && quote.Origin == origin && quote.Territory == origin && quote.Id != 0 &&
+        quote.SubIndex == 0 && quote.EstateId == 0 && float.IsFinite(quote.Position.LengthSquared()) &&
+        (fare == Fastest || fare is Cheapest or FreeOnly && quote.Cost == 0);
+
     internal static string FareName(int fare) => fare switch
     {
         Fastest => "最短耗时",
@@ -53,12 +67,11 @@ internal static class FlagRoute
     internal static int ResolveMount(int mount, bool unlocked) =>
         mount > 0 && !unlocked ? Roulette : mount;
 
-    // Shared by flag travel and the approach to a world-visit hub. An
-    // omitted setting can inherit a teleport-enabled MTR profile. Keep the
-    // resulting permission on the route so a late party join can revoke it.
-    internal static bool ConfigureTeleport(Dictionary<string, object> options, bool grouped)
+    // Omitted settings inherit the MTR profile. Do not submit a second
+    // aetheryte transfer when resuming a leg that already used Telepo.
+    internal static bool ConfigureTeleport(Dictionary<string, object> options, bool teleportIssued)
     {
-        if (grouped) options["UseAetherytes"] = false;
+        if (teleportIssued) options["UseAetherytes"] = false;
         return !options.TryGetValue("UseAetherytes", out var value) || value is not false;
     }
 

@@ -11,6 +11,29 @@ using WorldMap = Lumina.Excel.Sheets.Map;
 
 namespace Wayfinder;
 
+// Only server changes depend on the type of party. A normal teleport always
+// belongs to the local character. Other players answer their own invitations.
+internal enum WorldVisitGroup { Unknown, Solo, Local, CrossWorld }
+
+internal static class WorldVisitParty
+{
+    internal static unsafe WorldVisitGroup Read(IPartyList party)
+    {
+        if (party.GroupManagerAddress == 0 || InfoProxyCrossRealm.MemberFunctionPointers.IsCrossRealmParty == null)
+            return WorldVisitGroup.Unknown;
+        return Classify(party.Length, party.IsAlliance, InfoProxyCrossRealm.IsCrossRealmParty());
+    }
+
+    internal static WorldVisitGroup Classify(int members, bool alliance, bool crossWorld)
+    {
+        if (crossWorld) return WorldVisitGroup.CrossWorld;
+        if (alliance || members > 1) return WorldVisitGroup.Local;
+        // A one-member party can be forming or disbanding. The external
+        // world-visit provider can leave a party when any member is present.
+        return members == 0 ? WorldVisitGroup.Solo : WorldVisitGroup.Unknown;
+    }
+}
+
 // Only used for ranking landing points. The map marker has no height and does not
 // describe a walkable tile. Resume navigation from the actual player after loading.
 internal sealed record AetheryteQuote(uint Id, byte SubIndex, ushort Territory, Vector3 Position,
@@ -23,26 +46,8 @@ internal sealed record AetheryteQuote(uint Id, byte SubIndex, ushort Territory, 
 internal enum Residence { None, Personal, Company, Apartment }
 
 internal sealed unsafe class AetheryteTravel(IDataManager data, IObjectTable objects,
-    IClientState client, ICondition flags, IGameGui gui, IPartyList party)
+    IClientState client, ICondition flags, IGameGui gui)
 {
-    // The ordinary party list excludes cross-world groups. Do not depend
-    // on loaded character objects, distance or who currently leads the party.
-    internal static bool Grouped(int members, bool alliance, int crossWorld) =>
-        alliance || members is < 0 or > 1 || crossWorld is < 0 or > 1;
-
-    internal bool InParty
-    {
-        get
-        {
-            if (party.GroupManagerAddress == 0) return true;
-            var crossWorld = InfoProxyCrossRealm.MemberFunctionPointers.IsCrossRealmParty != null &&
-                InfoProxyCrossRealm.IsCrossRealmParty();
-            var count = !crossWorld ? 0 : InfoProxyCrossRealm.MemberFunctionPointers.GetPartyMemberCount == null
-                ? -1 : InfoProxyCrossRealm.GetPartyMemberCount();
-            return Grouped(party.Length, party.IsAlliance, count);
-        }
-    }
-
     private Dictionary<uint, Site>? sites;
     internal sealed record Site(uint Id, ushort Territory, Vector3 Position, string Name);
 
@@ -78,7 +83,7 @@ internal sealed unsafe class AetheryteTravel(IDataManager data, IObjectTable obj
     // Small crystals have no Map reference. Their marker is keyed by
     // AethernetName, whereas a main crystal is keyed by its Aetheryte ID.
     internal static Shard[] Network(ushort area, ExcelSheet<Aetheryte> crystals, ExcelSheet<WorldMap> maps,
-        SubrowExcelSheet<MapMarker> markers)
+        SubrowExcelSheet<MapMarker> markers, uint mapId = 0)
     {
         var nodes = crystals.Where(c => c.Territory.RowId == area && c.AethernetGroup != 0 &&
             c.RowId != 0 && !c.Invisible && (c.IsAetheryte || c.AethernetName.RowId != 0)).ToArray();
@@ -86,6 +91,7 @@ internal sealed unsafe class AetheryteTravel(IDataManager data, IObjectTable obj
         Dictionary<uint, Shard> result = [];
         foreach (var map in maps)
         {
+            if (mapId != 0 && map.RowId != mapId) continue;
             if (map.TerritoryType.RowId != area || map.MapMarkerRange == 0 || map.SizeFactor == 0 ||
                 markers.GetRowOrDefault(map.MapMarkerRange) is not { } group) continue;
             foreach (var marker in group)
@@ -267,8 +273,6 @@ internal sealed unsafe class AetheryteTravel(IDataManager data, IObjectTable obj
         if (!Verify(quote, ReadList(house != Residence.None), maxCost)) return false;
         var travel = Telepo.Instance();
         if (travel == null || travel->ActiveTeleportRequest) return false;
-        reason = "组队时不使用可能向队友发送邀请的大水晶传送。";
-        if (InParty) return false;
         reason = "游戏未接受传送请求，未自动重试。";
         // Only the synchronous native Teleport action belongs to this caller.
         // Deferred acknowledgements still use the travel receipt policy.

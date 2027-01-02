@@ -7,9 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LocalToolkit</AssemblyName>
     <RootNamespace>LocalToolkit</RootNamespace>
-    <Version>1.0.10.232</Version>
-    <AssemblyVersion>1.0.10.232</AssemblyVersion>
-    <FileVersion>1.0.10.232</FileVersion>
+    <Version>1.0.10.246</Version>
+    <AssemblyVersion>1.0.10.246</AssemblyVersion>
+    <FileVersion>1.0.10.246</FileVersion>
     <DefineConstants>$(DefineConstants);JOURNAL</DefineConstants>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
@@ -19,7 +19,7 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Compile Remove="tests/**/*.cs;Dredgen/**/*.cs;Wayfinder/**/*.cs" />
     <None Remove="Dredgen/**/*;Wayfinder/**/*" />
-    <Compile Include="Wayfinder/AetheryteTravel.cs" Link="Shared/AetheryteTravel.cs" />
+    <Compile Include="Wayfinder/AetheryteTravel.cs;Wayfinder/AetheryteHop.cs" LinkBase="Shared" />
     <Compile Include="Wayfinder/RideController.cs;Wayfinder/RidePolicy.cs" LinkBase="Shared" />
     <EmbeddedResource Include="BossModChinese/*.json" LogicalName="BossModChinese.%(Filename).json" WithCulture="false" />
     <EmbeddedResource Include="PluginLocalization/*.json" LogicalName="PluginLocalization.%(Filename).json" WithCulture="false" />

@@ -23,11 +23,12 @@ internal sealed class MinimapLayerModule : IDisposable
     private readonly IAddonLifecycle lifecycle;
     private readonly IPluginLog log;
     private Move? owned;
+    private MinimapTail? submittedTail;
     private MinimapLayer mode;
-    private long nextCheck, nextAudit, nextWrite;
+    private long nextCheck, nextAudit, nextWrite, nextLayerSample;
     private int failures;
     private bool disposed;
-    private string? reported;
+    private string? reported, layerSample;
     private Unit observed;
     private ushort observedParent;
     private MinimapFrame drawing;
@@ -85,7 +86,10 @@ internal sealed class MinimapLayerModule : IDisposable
     private void Recheck()
     {
         drawing = default;
+        submittedTail = null;
         reported = null;
+        layerSample = null;
+        nextLayerSample = 0;
         failures = 0;
         nextCheck = nextAudit = nextWrite = 0;
     }
@@ -142,6 +146,7 @@ internal sealed class MinimapLayerModule : IDisposable
 
     private void Wait(string reason)
     {
+        submittedTail = null;
         nextAudit = nextWrite = 0;
         failures = 0;
         Status = reason;
@@ -161,6 +166,21 @@ internal sealed class MinimapLayerModule : IDisposable
         log.Information("[小地图层级] {Mode} {Stage}，ID {Id}，层/绘序 {Depth}/{Draw}，列表/位置 {List}/{Index}，父/宿主 {Parent}/{Host}，参照 {RefDepth}/{RefDraw}，{Status}",
             mode, stage, map->Id, map->DepthLayer, map->DrawOrderIndex, source, position,
             map->ParentId, map->HostId, referenceDepth, referenceDraw, status);
+    }
+
+    // SetAddonDepthLayerAndOrder rejects a move within the current layer on CN.
+    // Record the intermediate location as well, in case the HUD is rebuilt.
+    private unsafe bool LeaveLayer(RaptureAtkUnitManager* manager, AtkUnitBase* addon, Move snapshot,
+        int index, uint depth, bool top, out uint temporary)
+    {
+        var layers = manager->DepthLayers;
+        var adjacent = index + (top ? -1 : 1);
+        temporary = top ? depth - 1 : depth + 1;
+        if ((uint)adjacent >= layers.Length || layers[adjacent].Count >= layers[adjacent].Entries.Length ||
+            AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayer == null || observed != snapshot.Target ||
+            !manager->SetAddonDepthLayer(snapshot.Target.Id, temporary) || observed != snapshot.Target) return false;
+        Remember(snapshot with { DestinationDepth = temporary }, addon->ParentId);
+        return true;
     }
 
     private unsafe void Refresh(MinimapLayer requested, long now, MinimapFrame frame = default)
@@ -215,12 +235,20 @@ internal sealed class MinimapLayerModule : IDisposable
         if (requested == MinimapLayer.Original)
         {
             if (owned == null) { Status = Native; return; }
-            if (!MinimapRestore(manager->DepthLayers, owned, out var prior))
+            if (!MinimapRestore(manager->DepthLayers, owned, out var prior, out var aligned))
             {
                 Report("待还原", "等待恢复小地图原有的层级和邻居。", manager, addon);
                 return;
             }
-            var restored = AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null &&
+            if (!aligned && owned.DestinationDepth == prior.Layer &&
+                (AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder == null ||
+                 !LeaveLayer(manager, addon, owned, owned.OriginalLayerIndex, prior.Layer, false, out _) ||
+                 owned == null || !MinimapRestore(manager->DepthLayers, owned, out prior)))
+            {
+                Report("待还原", "等待恢复小地图原有的同层位置。", manager, addon);
+                return;
+            }
+            var restored = aligned || AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayerAndOrder != null &&
                 manager->SetAddonDepthLayerAndOrder(addon, prior.Layer, prior.Before.Id, prior.After.Id);
             if (!restored && observed == target && owned is { } current && current.DestinationDepth != prior.Layer &&
                 AtkUnitManager.MemberFunctionPointers.SetAddonDepthLayer != null &&
@@ -240,23 +268,46 @@ internal sealed class MinimapLayerModule : IDisposable
         { Wait("等待原生小地图显示。"); return; }
         bool top = requested == MinimapLayer.Top;
         var depth = addon->DepthLayer;
+        if (!top && now >= nextLayerSample)
+        {
+            nextLayerSample = now + 5000;
+            var sample = MinimapLayerSample(manager->DepthLayers);
+            if (sample != layerSample)
+                log.Information("[小地图层级] 置底实测（层/列表/位置）{Sample}", sample);
+            layerSample = sample;
+        }
         var changing = (manager->Flags & AtkUnitManagerFlags.UnitListsChanged) != 0;
         // Both endpoints are checked every frame. The diagnostic scan is
         // independent of positioning and never triggers an extra write.
-        if (now < nextAudit && AtMinimapEndpoint(manager->DepthLayers, target, depth, top)) return;
+        if (top || submittedTail?.Matches(manager->DepthLayers, target, depth) != true) submittedTail = null;
+        if (now < nextAudit && (submittedTail != null || AtMinimapEndpoint(manager->DepthLayers, target, depth, top))) return;
         if (reported == null) Report("初始", "核对当前顺序。", manager, addon);
         if (!MinimapPlacement(manager->DepthLayers, target, depth, top, out var move,
             out var destination, out var placed))
         {
+            submittedTail = null;
             Report("未定位", "小地图所在的原生列表暂时无法调整。", manager, addon);
             return;
         }
+        // The first check is on a later tick. Revalidate every sibling between
+        // full audits, and never bypass an explicit field-label anchor.
+        if (submittedTail != null && !placed && destination.Layer == DepthThree && destination.After == default)
+        {
+            failures = 0;
+            nextWrite = 0;
+            nextAudit = now + 500;
+            Status = "原生第 3 层，游戏保留在位置 1。列表变化时重新核对。";
+            if (reported != Status) log.Information("[小地图层级] {Status}", Status);
+            reported = Status;
+            return;
+        }
+        submittedTail = null;
         if (placed)
         {
             failures = 0;
             nextWrite = 0;
             var endpoint = top ? "置顶" : "置底";
-            var slot = top ? "首位" : "末位";
+            var slot = top ? "首位" : destination.After.Id != 0 ? "，位于场地文字上方" : "末位";
             nextAudit = now + (changing || !frame.HasMap(target, depth) ? 100 : 500);
             var stage = endpoint + "位置已核对";
             var audit = InspectIndices(manager->DepthLayers, addon);
@@ -271,8 +322,7 @@ internal sealed class MinimapLayerModule : IDisposable
             if (stage != reported) Report(stage, Status, manager, addon, frame.ReferenceDepth, frame.ReferenceDraw);
             return;
         }
-        // Rate-limit repeated rejected writes only. A successful reordering
-        // is eligible for verification on the very next framework tick.
+        // Recheck on the next tick even when further writes are rate-limited.
         if (now < nextWrite) return;
         nextAudit = 0;
         var snapshot = owned == null ? move : owned with { DestinationDepth = destination.Layer };
@@ -290,18 +340,19 @@ internal sealed class MinimapLayerModule : IDisposable
             MinimapPlacement(manager->DepthLayers, target, depth, top, out var currentMove, out _, out var settled) && !settled)
         {
             var layers = manager->DepthLayers;
-            var adjacent = currentMove.OriginalLayerIndex + (top ? -1 : 1);
-            var temporary = top ? depth - 1 : depth + 1;
-            if ((uint)adjacent < layers.Length && layers[adjacent].Count < layers[adjacent].Entries.Length &&
-                manager->SetAddonDepthLayer(target.Id, temporary) && observed == target)
+            if (LeaveLayer(manager, addon, snapshot, currentMove.OriginalLayerIndex, depth, top, out var temporary))
             {
-                Remember(snapshot with { DestinationDepth = temporary }, addon->ParentId);
                 accepted = MinimapPlacement(layers, target, temporary, top,
                     out _, out var fresh, out _) && fresh.Layer == depth &&
                     manager->SetAddonDepthLayerAndOrder(addon, depth, fresh.Before.Id, fresh.After.Id);
+                if (accepted) destination = fresh;
             }
         }
-        if (accepted && observed == target) Remember(snapshot, addon->ParentId);
+        if (accepted && observed == target)
+        {
+            Remember(snapshot, addon->ParentId);
+            if (!top && !byId) submittedTail = MinimapTail.AfterSubmission(manager->DepthLayers, target, destination);
+        }
         failures = Math.Min(failures + 1, 3);
         nextWrite = failures >= 3 ? now + 150 : 0;
         if (observed == target)

@@ -23,11 +23,14 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
     private enum Step { Idle, Ready, List, Observe, Done, Failed }
     private Step step;
     private HousingAddress request;
+    private FlagHop? flagTrip;
     private Node source, target;
     private readonly CrystalOpening opening = new();
     private ulong owner, instance;
     private long since, next, stable;
     private uint listId;
+    private nint listAddress;
+    private bool listSeen;
     private readonly ListCheck selection = new();
     private string listReason = "";
     private int snapshots;
@@ -39,9 +42,12 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
     {
         step = Step.Idle;
         request = default;
+        flagTrip = null;
         source = target = default;
         owner = instance = 0;
         listId = 0;
+        listAddress = 0;
+        listSeen = false;
         selection.Reset();
         listReason = "";
         snapshots = 0;
@@ -78,6 +84,99 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
             .OrderBy(n => Vector3.DistanceSquared(from, n.Position)).ThenBy(n => n.Id)
             .Select(n => (Vector3?)n.Position).FirstOrDefault();
     }
+
+    // Flags do not identify a ward or plot. Only use the outdoor ward we
+    // observed at departure, never the address book or a guessed plot number.
+    internal readonly record struct FlagHop(ulong Character, uint World, uint Zone, int Ward,
+        uint SourceMap, uint FlagMap, uint Map, Vector2 Target, Node From, Node To, float Approach, float Remaining)
+    {
+        internal bool Cross => From.Division != To.Division;
+        internal bool Matches(ulong actor, uint world, uint zone, int ward, int division, uint map) =>
+            Character == actor && World == world && Zone == zone && Ward == ward &&
+            From.Division == division && SourceMap == map;
+    }
+
+    // Each of the two groups of 30 parcels has its own map. The world
+    // coordinate does not need to be rotated or offset a second time.
+    private static int DivisionAt(Map main, Map extension, Vector2 point)
+    {
+        static bool Contains(Map map, Vector2 p)
+        {
+            if (map.SizeFactor == 0) return false;
+            var half = 1024f * 100 / map.SizeFactor;
+            return MathF.Abs(p.X + map.OffsetX) < half && MathF.Abs(p.Y + map.OffsetY) < half;
+        }
+        var a = Contains(main, point);
+        var b = Contains(extension, point);
+        return a == b ? 0 : a ? 1 : 2;
+    }
+
+    internal static FlagHop? FindFlag(IDataManager data, ulong actor, uint world, uint zone, int ward,
+        int division, uint currentMap, Vector3 here, uint flagMap, Vector2 target)
+    {
+        if (actor == 0 || world == 0 || ward is < 1 or > 30 || division is not (1 or 2) ||
+            !float.IsFinite(here.LengthSquared()) || !float.IsFinite(target.LengthSquared()) ||
+            !HousingDistrict.All.Any(d => d.Zone == zone) ||
+            data.GetSubrowExcelSheet<HousingMapMarkerInfo>().GetRowOrDefault(zone) is not { Count: >= 60 } marks ||
+            marks[0].Map.ValueNullable is not { SizeFactor: > 0 } main ||
+            marks[30].Map.ValueNullable is not { SizeFactor: > 0 } extension ||
+            main.RowId == 0 || extension.RowId == 0 || main.RowId == extension.RowId ||
+            main.TerritoryType.RowId != zone || extension.TerritoryType.RowId != zone ||
+            (division == 1 ? main.RowId : extension.RowId) != currentMap ||
+            (flagMap != main.RowId && flagMap != extension.RowId) ||
+            DivisionAt(main, extension, new(here.X, here.Z)) != division) return null;
+        for (ushort i = 0; i < 60; ++i)
+            if (marks[i].SubrowId != i || marks[i].Map.RowId != (i < 30 ? main.RowId : extension.RowId))
+                return null;
+
+        // The retained source MapId can accompany a pin on the other half.
+        // Accept it only if the pin is unambiguously on that other map.
+        int dest = DivisionAt(main, extension, target);
+        uint map = dest == 1 ? main.RowId : extension.RowId;
+        if (dest == 0 || flagMap != map && flagMap != currentMap) return null;
+        // Use the layout even when no source object has streamed in yet.
+        // Validate its unique live instance and range only after walking there.
+        var nodes = Nodes(data, zone);
+        var from = nodes.Where(n => n.Division == division)
+            .OrderBy(n => Vector3.DistanceSquared(here, n.Position)).ThenBy(n => n.Id).FirstOrDefault();
+        var to = nodes.Where(n => n.Division == dest)
+            .OrderBy(n => Vector2.DistanceSquared(target, new(n.Arrival.X, n.Arrival.Z))).ThenBy(n => n.Id).FirstOrDefault();
+        if (!Distinct(from, to) || DivisionAt(main, extension, new(from.Position.X, from.Position.Z)) != division ||
+            DivisionAt(main, extension, new(to.Arrival.X, to.Arrival.Z)) != dest) return null;
+        var approach = Vector3.Distance(here, from.Position);
+        var remaining = Vector2.Distance(target, new(to.Arrival.X, to.Arrival.Z));
+        if (division == dest && approach + remaining >= Vector2.Distance(target, new(here.X, here.Z))) return null;
+        return new(actor, world, zone, ward, currentMap, flagMap, map, target, from, to, approach, remaining);
+    }
+
+    internal FlagHop? PlanFlag(uint zone, uint map, Vector2 target)
+    {
+        if (client.TerritoryType != zone || !HousingDistrict.All.Any(d => d.Zone == zone) ||
+            !client.IsLoggedIn || client.IsPvP || Loading || objects.LocalPlayer is not { IsDead: false } actor) return null;
+        var candidate = FindFlag(data, player.ContentId, player.CurrentWorld.RowId, zone, HousingMenu.CurrentWard(),
+            HousingMenu.CurrentDivision(), CurrentMapId(), actor.Position, map, target);
+        return candidate is { } hop && AtSource(hop) ? hop : null;
+    }
+
+    internal bool AtSource(FlagHop hop)
+    {
+        var agent = AgentMap.Instance();
+        if (agent == null || agent->FlagMarkerCount == 0 ||
+            !hop.Matches(player.ContentId, player.CurrentWorld.RowId, client.TerritoryType, HousingMenu.CurrentWard(),
+                HousingMenu.CurrentDivision(), agent->CurrentMapId)) return false;
+        var pin = agent->FlagMapMarkers[0];
+        return pin.TerritoryId == hop.Zone && pin.MapId == hop.FlagMap && new Vector2(pin.XFloat, pin.YFloat) == hop.Target;
+    }
+
+    private static uint CurrentMapId()
+    {
+        var agent = AgentMap.Instance();
+        return agent == null ? 0 : agent->CurrentMapId;
+    }
+
+    private bool SourceMatches() => flagTrip is { } hop ? AtSource(hop) :
+        request.InWard(player.CurrentWorld.RowId, client.TerritoryType, HousingMenu.CurrentWard()) &&
+        HousingMenu.CurrentDivision() == source.Division;
 
     // Compare like for like: both routes end at the same verified street spawn.
     // Do not substitute a distant boarding crystal when the nearest one is unhelpful.
@@ -145,7 +244,13 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
         flags[ConditionFlag.OccupiedInCutSceneEvent] || flags[ConditionFlag.WatchingCutscene] ||
         flags[ConditionFlag.WatchingCutscene78] || objects.LocalPlayer is not { Address: not 0, IsDead: false, IsCasting: false };
 
-    private bool Match(IGameObject obj) => obj.ObjectKind == ObjectKind.EventObj && obj.BaseId == source.BaseId &&
+    internal IGameObject? FlagObject(FlagHop hop) =>
+        objects.Where(o => MatchesShard(o, hop.From)).Take(2).ToArray() is [var obj] ? obj : null;
+
+    private bool Match(IGameObject obj) => MatchesShard(obj, source);
+
+    private static bool MatchesShard(IGameObject obj, Node source) =>
+        obj.ObjectKind == ObjectKind.EventObj && obj.BaseId == source.BaseId &&
         obj.Address != 0 && obj.GameObjectId is not (0 or 0xE0000000 or ulong.MaxValue) &&
         Vector3.DistanceSquared(obj.Position, source.Position) <= 4;
 
@@ -172,17 +277,38 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
     {
         if (step is Step.Ready or Step.List or Step.Observe) return false;
         Reset();
-        if (Unsafe || flags[ConditionFlag.Occupied] || flags[ConditionFlag.OccupiedInEvent] ||
-            flags[ConditionFlag.OccupiedInQuestEvent] ||
-            player.ContentId == 0 || !address.InWard(player.CurrentWorld.RowId, client.TerritoryType, HousingMenu.CurrentWard()) ||
-            !Pair(data, address, HousingMenu.CurrentDivision(), door, approach, out source, out target) ||
-            objects.LocalPlayer is not { } actor || !(Vector3.DistanceSquared(actor.Position, source.Position) <= 8 * 8))
+        request = address;
+        if (!CanStart || !address.InWard(player.CurrentWorld.RowId, client.TerritoryType, HousingMenu.CurrentWard()) ||
+            !Pair(data, address, HousingMenu.CurrentDivision(), door, approach, out source, out target))
             return Refuse("未核实本次住宅区分区、地址或小水晶。");
+        return Start(now);
+    }
+
+    internal bool BeginFlag(FlagHop hop, long now)
+    {
+        if (step is Step.Ready or Step.List or Step.Observe) return false;
+        Reset();
+        if (!CanStart || PlanFlag(hop.Zone, hop.FlagMap, hop.Target) is not { } fresh ||
+            fresh.Character != hop.Character || fresh.World != hop.World || fresh.Ward != hop.Ward ||
+            fresh.From != hop.From || fresh.To != hop.To || fresh.Map != hop.Map || fresh.SourceMap != hop.SourceMap)
+            return Refuse("旗标、住宅区或小水晶已改变，未打开传送网。");
+        flagTrip = fresh;
+        source = fresh.From;
+        target = fresh.To;
+        return Start(now);
+    }
+
+    private bool CanStart => !Unsafe && !flags[ConditionFlag.Occupied] && !flags[ConditionFlag.OccupiedInEvent] &&
+        !flags[ConditionFlag.OccupiedInQuestEvent] && player.ContentId != 0;
+
+    private bool Start(long now)
+    {
+        if (objects.LocalPlayer is not { } actor || !(Vector3.DistanceSquared(actor.Position, source.Position) <= 8 * 8))
+            return Refuse("未核实本次住宅区位置或小水晶。");
         var agent = AgentTelepotTown.Instance();
         if (agent != null && agent->IsAgentActive() || Window("TelepotTown") || Conflict ||
             AgentTelepotTown.MemberFunctionPointers.TeleportToAetheryte == null)
             return Refuse("已有交互窗口或住宅区传送网未就绪。");
-        request = address;
         owner = player.ContentId;
         step = Step.Ready;
 #if JOURNAL
@@ -202,8 +328,7 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
         var agent = AgentTelepotTown.Instance();
         if (Unsafe || Conflict || Window("TelepotTown") || agent != null && agent->IsAgentActive() ||
             flags[ConditionFlag.Occupied] || flags[ConditionFlag.OccupiedInEvent] || flags[ConditionFlag.OccupiedInQuestEvent] ||
-            !request.InWard(player.CurrentWorld.RowId, client.TerritoryType, HousingMenu.CurrentWard()) ||
-            HousingMenu.CurrentDivision() != source.Division || objects.LocalPlayer is not { Address: not 0 } actor ||
+            !SourceMatches() || objects.LocalPlayer is not { Address: not 0 } actor ||
             !(Vector3.DistanceSquared(actor.Position, source.Position) <= 8 * 8))
             return Block("住宅区分区或交互状态已改变，未打开小水晶。");
         var found = objects.Where(Match).Take(2).ToArray();
@@ -320,7 +445,7 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
         if (step == Step.Done) return HousingMenuState.Complete;
         if (step is Step.Idle or Step.Failed) return HousingMenuState.Blocked;
         if (flags[ConditionFlag.LoggingOut] || player.ContentId != 0 && player.ContentId != owner ||
-            player.CurrentWorld.RowId != 0 && player.CurrentWorld.RowId != request.World.Id)
+            player.CurrentWorld.RowId != 0 && player.CurrentWorld.RowId != (flagTrip?.World ?? request.World.Id))
             return Block("角色或服务器已改变，停止分区中转。");
         if (step == Step.Observe)
         {
@@ -333,8 +458,9 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
             if (client.TerritoryType != target.Zone) return Block("住宅区传送落点不符。");
             var ward = HousingMenu.CurrentWard();
             var division = HousingMenu.CurrentDivision();
-            if (ward != 0 && ward != request.Ward) return Block("住宅区区号已改变。");
+            if (ward != 0 && ward != (flagTrip?.Ward ?? request.Ward)) return Block("住宅区区号已改变。");
             if (ward == 0 || division == 0 || objects.LocalPlayer is not { } actor ||
+                flagTrip is { } hop && CurrentMapId() != hop.Map ||
                 !Arrived(source, target, division, actor.Position))
             {
                 stable = 0;
@@ -356,14 +482,16 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
             return Block($"住宅小水晶核验超时（{(listReason.Length == 0 ? "未收到菜单反馈" : listReason)}）。");
         if (opening.ForeignEvent(flags[ConditionFlag.OccupiedInQuestEvent], instance))
             return Block("打开住宅小水晶前已有其他事件，未接管。");
-        if (Unsafe || Conflict || !request.InWard(player.CurrentWorld.RowId, client.TerritoryType, HousingMenu.CurrentWard()) ||
-            HousingMenu.CurrentDivision() != source.Division ||
+        if (Unsafe || Conflict || !SourceMatches() ||
             objects.SearchById(instance) is not { } crystal || !Match(crystal) ||
             objects.LocalPlayer is not { } local || !(Vector3.DistanceSquared(local.Position, source.Position) <= 8 * 8))
             return Block("分区、小水晶或交互状态已改变。");
         var unit = gui.GetAddonByName("TelepotTown");
         var agent = AgentTelepotTown.Instance();
-        var response = !unit.IsNull && unit.IsVisible || agent != null && agent->IsAgentActive();
+        var visible = !unit.IsNull && unit.IsVisible;
+        if (listSeen && !visible) return Block("住宅区传送窗口已关闭。");
+        listSeen |= visible;
+        var response = visible || agent != null && agent->IsAgentActive();
         var decision = opening.Poll(now, flags, objects, response, lastStateError);
         if (decision == CrystalOpening.Decision.Stop)
             return Block("住宅小水晶或传送窗口归属已改变，未操作。");
@@ -382,10 +510,14 @@ internal sealed unsafe class HousingNetwork(IGameGui gui, IObjectTable objects, 
                 !agent->IsAddonReady() ? "传送代理尚未就绪" : "列表数据为空");
         }
         var menu = (AtkUnitBase*)unit.Address;
-        if (menu->Id == 0 || agent->GetAddonId() != menu->Id || listId != 0 && listId != menu->Id ||
-            menu->UiFlagsHideCount != 0 || menu->RootNode == null || !menu->RootNode->IsVisible())
+        if (menu == null || menu->Id == 0 || agent->GetAddonId() != menu->Id ||
+            listId != 0 && (listId != menu->Id || listAddress != (nint)menu))
             return Block("住宅区传送窗口与当前行程不符。");
+        if (menu->UiFlagsHideCount != 0 || menu->RootNode == null || !menu->RootNode->IsVisible() ||
+            menu->Alpha == 0 || menu->NumBlockingAddons != 0)
+            return listId == 0 ? WaitList("等待传送窗口可用") : Block("住宅区传送窗口已隐藏或被遮挡。");
         listId = menu->Id;
+        listAddress = (nint)menu;
         int count = agent->Data->AetheryteCount;
         int current = agent->Data->CurrentAetheryte;
         var rows = agent->Data->Entries;

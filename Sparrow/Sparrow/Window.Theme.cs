@@ -7,46 +7,15 @@ namespace Sparrow;
 public sealed partial class Plugin
 {
     private readonly UiColorEditor colors = new();
-    private static Vector4 Amber => UiPaint.Color(UiPart.Accent,new(1,.72f,.33f,1));
-    private static Vector4 Muted => UiPaint.Color(UiPart.Muted,new(.68f,.7f,.76f,1));
+    private static readonly SuiteColors WindowColors = new(0xFFB854, 0x4F2D17, 0xB0742A);
+    private static Vector4 Amber => WindowColors.Accent;
+    private static Vector4 Muted => SuiteColors.Muted;
     private static uint AccentInk => UiPaint.Pack(Amber);
-    private static uint MutedInk => UiPaint.Pack(Muted);
-    private static uint TitleInk => UiPaint.Ink(UiPart.Title,0xfff2f5fc);
-    private static uint EdgeInk => UiPaint.Ink(UiPart.Border,0xad615b55);
-    private static uint TextInk => UiPaint.Ink(UiPart.Text,0xffdedde1);
-    private static readonly string BuildLabel="v"+typeof(Plugin).Assembly.GetName().Version;
-    private static readonly (ImGuiCol Slot,Vector4 Tint)[] Palette=
-    [
-        (ImGuiCol.WindowBg,new(.032f,.038f,.049f,.975f)),
-        (ImGuiCol.ChildBg,new(.059f,.065f,.078f,.98f)),
-        (ImGuiCol.PopupBg,new(.066f,.070f,.085f,.99f)),
-        (ImGuiCol.Text,new(.92f,.91f,.89f,1)),
-        (ImGuiCol.TextDisabled,new(.68f,.70f,.76f,1)),
-        (ImGuiCol.Border,new(.32f,.32f,.35f,.65f)),
-        (ImGuiCol.Separator,new(.32f,.32f,.35f,.65f)),
-        (ImGuiCol.Header,new(.33f,.20f,.10f,.95f)),
-        (ImGuiCol.HeaderHovered,new(.40f,.25f,.12f,.96f)),
-        (ImGuiCol.HeaderActive,new(.50f,.29f,.11f,1)),
-        (ImGuiCol.Button,new(.15f,.16f,.19f,1)),
-        (ImGuiCol.ButtonHovered,new(.43f,.27f,.13f,1)),
-        (ImGuiCol.ButtonActive,new(.58f,.35f,.12f,1)),
-        (ImGuiCol.FrameBg,new(.10f,.11f,.135f,1)),
-        (ImGuiCol.FrameBgHovered,new(.27f,.20f,.15f,1)),
-        (ImGuiCol.FrameBgActive,new(.36f,.23f,.13f,1)),
-        (ImGuiCol.ScrollbarBg,new(.023f,.023f,.03f,.8f)),
-        (ImGuiCol.ScrollbarGrab,new(.39f,.35f,.30f,.90f)),
-        (ImGuiCol.ScrollbarGrabHovered,new(.55f,.46f,.36f,1)),
-        (ImGuiCol.ScrollbarGrabActive,new(.70f,.54f,.35f,1)),
-        (ImGuiCol.CheckMark,new(1,.72f,.33f,1)),
-        (ImGuiCol.SliderGrab,new(.95f,.64f,.32f,1)),
-        (ImGuiCol.SliderGrabActive,new(1,.79f,.43f,1)),
-        (ImGuiCol.TextSelectedBg,new(.71f,.42f,.20f,.5f)),
-        (ImGuiCol.NavHighlight,new(1,.75f,.45f,1)),
-        (ImGuiCol.ResizeGrip,new(.85f,.57f,.27f,.45f)),
-        (ImGuiCol.ResizeGripHovered,new(.93f,.62f,.29f,.92f)),
-        (ImGuiCol.ResizeGripActive,new(1,.74f,.38f,1))
-    ];
-
+    private static uint MutedInk => SuiteColors.MutedInk;
+    private static uint TitleInk => SuiteColors.TitleInk;
+    private static uint EdgeInk => SuiteColors.Rule;
+    private static uint TextInk => SuiteColors.TextInk;
+    private static readonly string BuildLabel = "v" + typeof(Plugin).Assembly.GetName().Version;
     private static Vector2 Pixel(Vector2 p) => new(MathF.Round(p.X),MathF.Round(p.Y));
     private static void Label(Vector2 p,string text,uint ink,float align=0)
     {
@@ -68,7 +37,7 @@ public sealed partial class Plugin
     private static void Glyph(Panel item,Vector2 c,float em,uint ink)
     {
         var d=ImGui.GetWindowDrawList();
-        var width=Math.Max(1.2f,em*.078f);
+        var width = SuiteUi.IconStroke(ImGui.GetFontSize());
         Vector2 P(float x,float y)=>c+new Vector2(x,y)*em;
         void Stroke(float x,float y,float u,float v)=>d.AddLine(P(x,y),P(u,v),ink,width);
         switch(item)
@@ -103,51 +72,8 @@ public sealed partial class Plugin
         }
     }
 
-    private static void Section(string text)
-    {
-        var d=ImGui.GetWindowDrawList();
-        var em=ImGui.GetFontSize();
-        ImGui.Spacing();
-        var start=ImGui.GetCursorScreenPos();
-        var end=start.X+ImGui.GetContentRegionAvail().X;
-        d.AddRectFilled(start,start+new Vector2(.17f,1)*em,AccentInk);
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX()+.65f*em);
-        ImGui.TextColored(Amber,text);
-        float x=ImGui.GetItemRectMax().X+.6f*em;
-        if(x<end) d.AddLine(new(x,start.Y+.5f*em),new(end,start.Y+.5f*em),EdgeInk);
-        ImGui.Spacing();
-    }
+    private static void Section(string text) => SuiteUi.Section(text, Amber, EdgeInk);
 
-    private static bool Switch(string text,ref bool value)
-    {
-        var em=ImGui.GetFontSize();
-        var start=ImGui.GetCursorScreenPos();
-        var len=ImGui.CalcTextSize(text).X;
-        var available=ImGui.GetContentRegionAvail().X;
-        if(available<len+2.7f*em)
-        {
-            var toggled=ImGui.Checkbox("##small"+text,ref value);
-            ImGui.SameLine();
-            ImGui.TextWrapped(text);
-            return toggled;
-        }
-        var size=new Vector2(len+2.65f*em,1.5f*em);
-        bool click;
-        ImGui.PushStyleColor(ImGuiCol.Button,Vector4.Zero);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered,Vector4.Zero);
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive,Vector4.Zero);
-        try { click=ImGui.Button("##toggle"+text,size); }
-        finally { ImGui.PopStyleColor(3); }
-        if(click) value=!value;
-        var hover=ImGui.IsItemHovered()||ImGui.IsItemFocused();
-        var d=ImGui.GetWindowDrawList();
-        var r=.53f*em;
-        var a=start+new Vector2(0,size.Y*.5f-r);
-        var b=a+new Vector2(2.05f*em,2*r);
-        d.AddRectFilled(a,b,value?UiPaint.Ink(UiPart.ToggleOn,0xff3289d1):UiPaint.Ink(UiPart.ToggleOff,0xff302b28),r);
-        d.AddRect(a,b,hover?AccentInk:EdgeInk,r);
-        d.AddCircleFilled(new(value?b.X-r:a.X+r,a.Y+r),.7f*r,UiPaint.Ink(UiPart.Knob,0xfff0f2f7),24);
-        Label(start+new Vector2(2.65f*em,size.Y*.5f),text,hover?TitleInk:TextInk);
-        return click;
-    }
+    private static bool Switch(string text,ref bool value) =>
+        SuiteUi.Toggle(text, ref value, Amber, WindowColors.ToggleOn, SuiteColors.ToggleOff, "##toggle" + text);
 }

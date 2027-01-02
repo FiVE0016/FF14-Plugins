@@ -65,8 +65,9 @@ public sealed partial class Plugin : IDalamudPlugin
     private uint zone, instance;
     private ulong actor, exclude, ticket, counter = (ulong)Random.Shared.NextInt64(1, long.MaxValue);
     private bool external, open, disposed, preview, refresh, wasFlying;
-    private string message = "请选择目标或在当前地图插旗";
-    private sealed record LocalRequest(string Command,bool Panel);
+    private const string IdleMessage = "请选择导航目标或插旗预览路线";
+    private string message = IdleMessage;
+    private long flagHintUntil;
     private LocalRequest? pending;
     private Vector3 position;
     private readonly RouteTrail trail = new();
@@ -139,16 +140,16 @@ public sealed partial class Plugin : IDalamudPlugin
                 "在非 PvP 区域打开游戏地图，按住 Ctrl 并右键点击想去的位置。第一次可以选同一张地图上看得见的地方。",
                 "输入 /sparrow 可以随时返回导航页。"),
             new StarterGuide.Step("先预览路线",
-                "点击「预览旗标」只计算路线，角色会留在原地。双击路线图可放大或还原，用滚轮缩放、拖动平移。点击「适应路线」可看全程，窄窗口中叫「全览」。",
-                "也可以输入 /sparrow preview flag。路线图只显示当前区域。"),
+                "输入 /sparrow preview flag 只计算路线，角色会留在原地。双击路线图可放大或还原，用滚轮缩放、拖动平移。点击顶部带圆点的方框可看全程。",
+                "选中目标后，输入 /sparrow preview target 可预览目标路线。路线图只显示当前区域。"),
             new StarterGuide.Step("出发与停止",
-                "点击「前往旗标」开始移动，按钮会变成「停止前往」。再次点击即可停止。跨区前先着陆，SPARROW 会寻找免费的地图出口。",
-                "关闭窗口后仍会导航。输入 /sparrow stop 可停止自主导航并清除待恢复目标。"),
+                "前往旗标前，请先在 AETHER GHOST 中确认传送费用和坐骑设置。输入 /agflag 后由 AETHER GHOST 自动选路，条件允许时可飞行。输入 /agflag stop 停止整趟行程。",
+                "输入 /sparrow target 前往选中目标，已骑乘时可用 /sparrow fly target 尝试飞行。关闭窗口后仍会导航，输入 /sparrow stop 可停止自主导航。"),
             new StarterGuide.Step("让其他插件请求导航",
                 "在「设置」的「联动与操作」中勾选「允许 WAYFINDER 等插件请求导航」。接到请求后，SPARROW 会显示本段路线。",
                 "要结束整趟外部行程，请在发起导航的插件里停止。"),
             new StarterGuide.Step("排查卡住的路段",
-                "在「设置」里开启「在本机记录寻路与故障回放」。遇到绕路或停顿时，打开「故障回放」（窄窗口中叫「回放」），选中那趟记录，点击「下个异常」查看附近几帧。",
+                "在「设置」里开启「在本机记录寻路与故障回放」。遇到绕路或停顿时，打开「故障回放」，选中那趟记录，点击「下个异常」查看附近几帧。点顶部信息图标可查看该帧的诊断数据。",
                 "输入 /sparrow replay 可打开只读回放，不会让角色重走路线。"));
         settings = pi.GetPluginConfig() as Settings ?? new();
 #if JOURNAL
@@ -195,7 +196,7 @@ public sealed partial class Plugin : IDalamudPlugin
             RegisterGround();
             RegisterTravel();
             if (!commands.AddHandler("/sparrow", new CommandInfo(Command) {
-                HelpMessage = "打开导航。help 使用说明 · guide 新手教程 · settings 设置 · map 路线图 · flag 跨区旗标 · target 目标 · go X Y Z 坐标 · travel 区域号 X Y Z · replay 故障回放 · stop 停止" }))
+                HelpMessage = "打开导航。help 使用说明 · guide 新手教程 · settings 设置 · map 路线图 · preview flag 预览旗标 · target 目标 · go X Y Z 坐标 · travel 区域号 X Y Z · replay 故障回放 · stop 停止" }))
                 throw new InvalidOperationException("命令 /sparrow 已被占用。");
             unregister.Push(() => commands.RemoveHandler("/sparrow"));
             framework.Update += Update;
@@ -241,13 +242,25 @@ public sealed partial class Plugin : IDalamudPlugin
         if (args=="replay") { SelectPanel(Panel.Review); return; }
         Open();
         if (args == "map") { mapOnly = true; ResetMapView(); }
-        else if (args != "") pending = new(args,false);
+        else if (args != "")
+        {
+            if (LocalRequest.Parse(args) is { } request) pending = request;
+            else flagHintUntil = Environment.TickCount64 + 10000;
+        }
     }
 
     private TravelMode Natural => flags[ConditionFlag.Diving] ? TravelMode.Dive :
         flags[ConditionFlag.InFlight] ? TravelMode.Flight : TravelMode.Ground;
 
-    private unsafe void Request(string command)
+    private static unsafe MapPin? CurrentPin()
+    {
+        var map = AgentMap.Instance();
+        if (map == null || map->FlagMarkerCount == 0) return null;
+        var flag = map->FlagMapMarkers[0];
+        return new MapPin(flag.TerritoryId, new(flag.XFloat, flag.YFloat));
+    }
+
+    private void Request(LocalRequest request)
     {
         if (Busy) { message = "已有路线正在执行，请先停止"; return; }
         if (!client.IsLoggedIn || client.IsPvP || client.TerritoryType == 0 || flags[ConditionFlag.LoggingOut] ||
@@ -257,14 +270,12 @@ public sealed partial class Plugin : IDalamudPlugin
         ulong ignore = 0;
         float radius = 1.5f;
         var mode = Natural;
-        var parts = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0) return;
-        bool inspect = parts[0] == "preview";
+        var parts = request.Parts;
+        bool inspect = request.Preview;
         if (!inspect && pathfinderHold != null)
         { message = "快雀未启动，移动控制已让出"; return; }
-        if (parts[0] == "fly") mode = TravelMode.Flight;
-        string what = parts[0] is "fly" or "preview" ? parts.ElementAtOrDefault(1) ?? "target" : parts[0];
-        switch (what)
+        if (request.Fly) mode = TravelMode.Flight;
+        switch (request.Destination)
         {
             case "target":
                 var target = targets.Target;
@@ -274,19 +285,15 @@ public sealed partial class Plugin : IDalamudPlugin
                 ignore = target.GameObjectId;
                 radius = Math.Clamp(target.HitboxRadius + 1.6f, 1.6f, 20);
                 break;
-            case "flag":
-                var map = AgentMap.Instance();
-                if (map == null || map->FlagMarkerCount == 0) { message = "请先在当前地图插旗"; return; }
-                var flag = map->FlagMapMarkers[0];
-                var near = new Vector3(flag.XFloat, me.Position.Y, flag.YFloat);
-                if (flag.TerritoryId != client.TerritoryType)
+            case "flag" when inspect:
+                if (CurrentPin() is not { } flag) { message = "请先在地图上插旗"; return; }
+                var near = flag.AtHeight(me.Position.Y);
+                if (flag.Territory != client.TerritoryType)
                 {
-                    if (mode != TravelMode.Ground) { message = "跨区请先着陆，再使用前往旗标"; return; }
-                    if (inspect) Travel(flag.TerritoryId,near,radius,true,false,true);
-                    else Remember(flag.TerritoryId,near,radius,mode,travel:true,flag:true);
+                    if (mode != TravelMode.Ground) { message = "请先回到地面，再预览跨区旗标路线"; return; }
+                    Travel(flag.Territory,near,radius,flag:true,ipc:false,inspect:true);
                     return;
                 }
-                if (!inspect) { Remember(flag.TerritoryId,near,radius,mode,flag:true); return; }
                 if (!Valid(near) || !(mode == TravelMode.Flight
                     ? FlightDestination(near, out goal) : PinFloor(near, out goal)))
                 { message = "无法确认旗标所在地面，请接近后重试或输入三维坐标"; return; }
@@ -303,7 +310,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 { message = "请输入有效的三维世界坐标"; return; }
                 break;
             default:
-                message = "/sparrow guide、flag、target、go X Y Z、travel 区域号 X Y Z 或 stop";
+                message = "/sparrow guide、preview flag、target、go X Y Z、travel 区域号 X Y Z 或 stop";
                 return;
         }
         if (inspect) Begin(goal, radius, mode, false, true, ignore);
@@ -441,7 +448,7 @@ public sealed partial class Plugin : IDalamudPlugin
         {
             route = null;
             risk = ThreatMap.Empty;
-            message = "请选择目标或在当前地图插旗";
+            message = IdleMessage;
         }
     }
 
@@ -466,12 +473,7 @@ public sealed partial class Plugin : IDalamudPlugin
             UpdateAtlas(now);
             ReadMaps();
             TickCalculation(now);
-            if (Interlocked.Exchange(ref pending, null) is { } request)
-            {
-                var previous=personal;
-                Request(request.Command);
-                if(personal!=null && previous!=personal) personal.Panel=request.Panel;
-            }
+            if (Interlocked.Exchange(ref pending, null) is { } request) Request(request);
             TrackPlayer(now);
             if (pathfinderHold != null && !preview) return;
             if (TickPersonal(now)) return;

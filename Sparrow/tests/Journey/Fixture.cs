@@ -132,7 +132,12 @@ namespace Sparrow
     {
         internal static float Floor, Slope, OriginZ;
         internal static SceneState Current = SceneState.Ready;
-        internal static bool Blocked;
+        internal static bool Blocked, WetFloor;
+        public bool Support(Vector3 origin, float depth, out Vector3? hit, out bool water)
+        {
+            water = WetFloor;
+            return Cast(origin,-Vector3.UnitY,depth,out hit);
+        }
         internal static float Wall, RailWidth;
         public bool Cast(Vector3 a, Vector3 d, float len, out Vector3? hit)
         {

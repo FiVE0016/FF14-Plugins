@@ -5,6 +5,8 @@ namespace LocalToolkit;
 internal sealed class DutyCountdownPolicy
 {
     private uint content, territory;
+    private long sequence;
+    internal long CurrentInstance => InDuty ? sequence : 0;
     private bool cancelled;
     internal bool InDuty { get; private set; }
     internal bool Complete { get; private set; }
@@ -26,7 +28,10 @@ internal sealed class DutyCountdownPolicy
         if (!bound && content == 0) return;
         // The duty ID can appear later than BoundByDuty. Keep a completed pull
         // through map changes, cutscenes, deaths and restarts of this instance.
-        if (!InDuty || this.content != 0 && content != 0 && this.content != content ||
+        var entered = !InDuty || this.content != 0 && content != 0 && this.content != content;
+        // Changing floors without a content ID must not count as a fresh entry for movement.
+        if (entered) ++sequence;
+        if (entered ||
             !changing && this.content == 0 && content == 0 && this.territory != 0 &&
             territory != 0 && this.territory != territory)
         {

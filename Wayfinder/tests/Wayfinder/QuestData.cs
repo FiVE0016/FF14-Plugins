@@ -18,14 +18,72 @@ internal static partial class Program
         Check(!entries.ContainsKey(66023) && !entries.ContainsKey(66964) && !entries.ContainsKey(66965),
             "下架但仍留有任务表的三条旧任务不进入完成率");
         var p = new QuestCatalog.Profile(38, 100, 1, 3, 5, 1, 16, 1186);
+        var series = new QuestSeries(game.Excel.GetSheet<QuestRedo>(), game.Excel.GetSheet<QuestRedoChapterUI>(),
+            game.Excel.GetSheet<QuestAcceptAdditionCondition>(), quests);
+        CatalogStatusChecks(entries, p, series);
+        var conditions = game.Excel.GetSheet<QuestAcceptAdditionCondition>();
+        var localExtras = conditions.Where(r => entries.GetValueOrDefault(r.RowId)?.Item.Territory == 1185).ToArray();
+        Check(localExtras.Length >= 17 && localExtras.All(r => series.Requires(r.RowId, r.Requirement0.RowId)) &&
+            series.Requirements(70502).SequenceEqual([67631u]) &&
+            series.Requirements(70503).SequenceEqual([70531u, 70538u, 70786u]) &&
+            series.Requires(70546, 70433) && series.Requires(70547, 70484) && series.Requires(70548, 70495),
+            "图莱尤拉生产采集、狩猎和职能线均保留额外前置");
+        Check(series.Requires(70009, 67631) && series.Requires(70382, 70448) &&
+            series.Requires(69702, 70000) && series.Requires(69702, 67624) &&
+            series.Requires(70831, 70786) && series.Requires(71042, 71054),
+            "跨地区单项、双项和职业支线不依赖合流标记");
+        Check(series.Requirements(70858).IsEmpty && !QuestCatalog.Prerequisites(quests.GetRow(70858), [], []) &&
+            new uint[] { 66043, 66064, 66082 }.All(id => QuestCatalog.Prerequisites(quests.GetRow(70858), [id], [])),
+            "金碟三城任选与附表重复时不追加三条必做条件");
+        Check(series.Requirements(69307).SequenceEqual([66031u]) && !series.Ready(69307, []) &&
+            series.Ready(69307, [66031]) && series.CheckLinks(69307, new() { [17] = false }) is { Pending: false } &&
+            series.CheckLinks(69307, new() { [17] = true }) == null && series.Requirements(70852).IsEmpty,
+            "主线任务与骑乘解锁并存时分别判定，低值标志不变为导航任务");
+        Check(series.CheckLinks(70852, new() { [510] = true }) is { Pending: true } &&
+            series.CheckLinks(70852, new() { [510] = true, [511] = false, [512] = true }) is { Pending: false } &&
+            series.CheckLinks(70852, new() { [510] = true, [511] = true, [512] = true }) == null,
+            "新月岛三份记录需全部解锁，缺读取证据与明确未解锁分开");
         CatalogQuest? Item(uint id, QuestCatalog.Profile state, HashSet<uint>? completed = null,
             Dictionary<uint, byte>? accepted = null, uint icon = 0) =>
-            QuestCatalog.Evaluate(entries[id], state, entries, completed ?? [], accepted ?? [], [], icon);
+            QuestCatalog.Evaluate(entries[id], state, entries, completed ?? [], accepted ?? [], [], icon, series);
         var unconfirmed = Item(70701, p, [70473]);
         var target = Item(70701, p, [70473], icon: entries[70701].Item.AvailableIcon);
-        Check(unconfirmed is { PendingOffer: true, CanOffer: false } &&
-              Item(70701, p, [70473], icon: uint.MaxValue) is { PendingOffer: false, CanOffer: false },
-            "普通条件达标需待核实，不可用图标不能标为可接");
+        Check(unconfirmed is { CanOffer: true, MarkerConfirmed: false, PendingOffer: false } &&
+              Item(70701, p, [70473], icon: uint.MaxValue) is { PendingOffer: false, CanOffer: false } &&
+              target is { MarkerConfirmed: true } && !OfferEvidence.Eligible(target, unconfirmed, p.Area) &&
+              OfferEvidence.Eligible(unconfirmed, target, p.Area),
+            "普通条件达标可列出，点击前仍要本地标记，明确不可用标记优先");
+        var city = p with { Area = 1185 };
+        foreach (var (id, prerequisite, icon) in new[] { (70553u, 70400u, 71021u), (70780u, 70495u, 71001u),
+                     (70502u, 70418u, 71141u), (70539u, 70400u, 71141u) })
+        {
+            var job = id is 70502 or 70539 ? city with { Job = 9 } : city;
+            var hit = Item(id, job, [prerequisite], icon: icon);
+            Check(hit is { CanOffer: true, MarkerConfirmed: true } &&
+                  new[] { icon - 1, icon + 1, icon + 2, icon + 3, icon + 4, icon + 10 }
+                    .All(otherIcon => Item(id, job, [prerequisite], icon: otherIcon) is { CanOffer: false, MarkerConfirmed: false }),
+                $"国服任务 {id} 识别真实感叹号，拒绝图标组首、循环、进行、地点、交付及红锁");
+        }
+        Check(Item(70502, city with { Job=31 }, [70418, 67631], icon: 71151) is { Reason: "职业不符", CanOffer: false } &&
+            Item(70539, city with { Job=31 }, [70400], icon: 71151) is { Reason: "职业不符", CanOffer: false },
+            "图莱尤拉两个实机红锁保留角色条件说明");
+        Check(Item(70502, city with { Job = 31 }, [70418], icon: 71141) is { CanOffer: false, MarkerConfirmed: false },
+            "切换职业后上一职业遗留的可接图标不会授权交互");
+        var daily = entries.Values.First(e => e.Item.Repeatable && e.Item.AvailableIcon == 71021).Item;
+        Check(daily.MatchesOfferIcon(71022) && !daily.MatchesOfferIcon(71032) && !daily.MatchesOfferIcon(71023),
+            "可重复任务仅允许可接图标，不接受红锁与进行中图标");
+        foreach (var (quest, prev) in new[] { (70553u, 70400u), (70554u, 70400u), (70780u, 70495u), (70729u, 70495u) })
+        {
+            Check(Item(quest, city, [prev]) is { CanOffer: true, MarkerConfirmed: false } &&
+                Item(quest, p, [prev]) is { CanOffer: true, MarkerConfirmed: false } &&
+                Item(quest, city) is { CanOffer: false, PendingOffer: false },
+                $"图莱尤拉 {quest} 同区与异区常规条件通过可列出，缺前置仍不可接");
+        }
+        Check(Item(70505, city with { Job = 9 }, [70504]) is { PendingOffer: true, CanOffer: false },
+            "珠串万货街交易职业任务缺少可用图标时待核实");
+        Check(Item(70540, city, [70495]) is { PendingOffer: true, CanOffer: false } &&
+            Item(70540, city, [70495], icon: entries[70540].Item.AvailableIcon) is { MarkerConfirmed: true },
+            "兼任服务的解锁发放人需现场证据，标记出现后正常接取");
         foreach (var (quest, previous) in new[] { (67093u, 67060u), (67923u, 67092u) })
         {
             var local = p with { Area = entries[quest].Item.Territory };
@@ -38,7 +96,8 @@ internal static partial class Program
             target.Position != default && target.Name == "映射人心的小巷", "同步等级不限制高等级角色，按接取地归属");
         Check(Item(70701, p) is { CanOffer: false } && Item(70701, p with { Level = 85 }, [70473]) is { CanOffer: false } &&
             Item(70701, p with { Job = 8 }, [70473]) is { CanOffer: false }, "前置、等级和职业影响当前可接，不从统计分母移除");
-        Check(Item(70701, p with { Expansion = 4 }, [70473]) == null &&
+        Check(Item(70701, p with { Expansion = 4 }, [70473]) is
+                { Status: QuestStatus.Unobtainable, Expansion: 5, OfferCandidate: false } &&
             Item(70701, p, [70701]) is { Completed: true, Accepted: false, CanOffer: false } &&
             Item(70701, p, [], new() { [70701] = 1 }) is { Completed: false, Accepted: true, CanOffer: false },
             "资料片上限和实际完成、接取状态分别处理");
@@ -46,10 +105,8 @@ internal static partial class Program
         Check(Item(repeat, p, [repeat], new() { [repeat] = 1 }) is
             { Accepted: true, Completed: true, CanOffer: false }, "重复任务仅占一条，已完成和再次接受可以并存");
         Check(Item(70709, p, [70480]) is { OfferCandidate: false } &&
-            Item(70709, p, [70480, 70690]) is { PendingOffer: true, CanOffer: false },
+            Item(70709, p, [70480, 70690]) is { PendingOffer: false, CanOffer: true },
             "全部前置必须同时满足");
-        var series = new QuestSeries(game.Excel.GetSheet<QuestRedo>(), game.Excel.GetSheet<QuestRedoChapterUI>(),
-            game.Excel.GetSheet<QuestAcceptAdditionCondition>(), quests);
         CatalogQuest? Next(uint id, uint[] options, HashSet<uint>? done = null,
             Dictionary<uint, byte>? taken = null, HashSet<uint>? skip = null, QuestCatalog.Profile? state = null)
         {
@@ -71,6 +128,13 @@ internal static partial class Program
         Check(Next(70336, [70342, 70728], [70336, 70307, 70495], state: p with { Job = 19 })?.Id == 70728 &&
             Next(70336, [70342], [70336, 70307], state: p with { Job = 19 }) == null,
             "调查员正篇跨章节优先，武器支线有自己的前置任务");
+        HashSet<uint> vendors = [70510, 70517, 70524, 70531, 70538, 70786];
+        var artisan = p with { Job = 9 };
+        Check(Next(70531, [70503], vendors, state: artisan)?.Id == 70503 &&
+            Next(70538, [70503], vendors, state: artisan)?.Id == 70503 &&
+            Next(70531, [70503], [70510, 70517, 70524, 70531, 70786], state: artisan) == null &&
+            Next(70786, [70503], vendors, state: artisan) == null,
+            "第五条生产采集线交付可接万货街终章，主线门槛本身不触发支线");
         HashSet<uint> roles = [70359, 70365, 70371, 70377, 70383, 70495];
         foreach (var final in roles.Where(id => id != 70495))
             Check(Next(final, [70724], roles)?.Id == 70724, "五条职能线无论最后完成哪条都能合流");
@@ -126,23 +190,35 @@ internal static partial class Program
         Check(QuestCatalog.Prerequisites(quests.GetRow(67916), [], new() { [67915] = 2 }) &&
             !QuestCatalog.Prerequisites(quests.GetRow(67916), [], new() { [67915] = 1 }),
             "首项前置只要求中间阶段时不必先完成整个任务");
-        Check(Item(65575, p) == null && Item(66130, p) != null && Item(65713, p) == null &&
-            Item(65789, p) != null && Item(65821, p) == null && Item(65792, p) != null,
-            "起始城市与职业互斥分支递归过滤，合流任务仍保留");
-        Check(Item(66968, p, [66969]) == null && Item(66968, p, [], new() { [66970] = 1 }) == null,
-            "已经接取或完成的互斥任务排除其他分支");
+        Check(new uint[] { 65575, 65713, 65821 }.All(id => Item(id, p) is
+                { Status: QuestStatus.Unobtainable, OfferCandidate: false }) &&
+            new uint[] { 66130, 65789, 65792 }.All(id => Item(id, p) is { Status: not QuestStatus.Unobtainable }),
+            "起始城市与职业互斥分支可见但不可获得，合流任务仍可获得");
+        Check(Item(66968, p, [66969]) is { Status: QuestStatus.Unobtainable, OfferCandidate: false } &&
+            Item(66968, p, [], new() { [66970] = 1 }) is { Status: QuestStatus.Unobtainable, OfferCandidate: false },
+            "已接取或完成的互斥任务保留其他分支并明确不可获得");
         Check(QuestCatalog.MarkerId(70701, 5165) == 70701 && QuestCatalog.MarkerId(0, 5165) == 70701 &&
             QuestCatalog.MarkerId(70701, 70702) == 0 && QuestCatalog.MarkerId(0, 0) == 0,
             "同一发放人多个任务时严格核对标记编号");
-        var first = entries[70701].Item with { CanOffer = true };
-        var pending = first with { CanOffer = false, PendingOffer = true };
+        var first = entries[70701].Item with { CanOffer = true, MarkerConfirmed = true };
+        var estimate = first with { MarkerConfirmed = false };
+        var pending = estimate with { CanOffer = false, PendingOffer = true };
         var plan = new MapSweep(123, first.Territory);
         Check(plan.Next([pending], [], default, first.Territory) == null &&
             plan.Next([pending], [], default, 399) == null, "目录估算不能启动本地或跨区接取");
+        plan.Remember([estimate]);
+        Check(plan.Next([pending], [], default, 399) == null, "推算可接不能形成异区标记回执");
+        var closer = estimate with { Id = 70702, Position = new(1, 0, 1) };
+        Check(plan.Next([closer, first], [], closer.Position, first.Territory) == first &&
+            plan.Next([closer], [], closer.Position, first.Territory) == closer, "优先已核实的任务，再接近普通候选");
         plan.Remember([first]);
         Check(plan.Next([pending], [], default, 399) != null &&
             plan.Next([pending], [], default, first.Territory) == null, "跨区可返回已确认的地图，点击前需重验");
         var reviews = new OfferReviews();
+        reviews.Record(first.Id, "现场无标记", markerAbsent: true);
+        Check(!reviews.Apply(estimate, 0).CanOffer && !reviews.Apply(estimate, 0, false).CanOffer &&
+            !reviews.Apply(estimate, 0).CanOffer && reviews.Apply(first, first.AvailableIcon).MarkerConfirmed,
+            "地图估计、刷新和异区往返不再空跑，标记出现后恢复");
         reviews.Record(first.Id, "发放人只打开服务窗口");
         var denied = reviews.Apply(first, first.AvailableIcon);
         Check(!denied.CanOffer && denied.PendingOffer && plan.Next([denied], [], default, first.Territory) == null &&
@@ -155,6 +231,7 @@ internal static partial class Program
         reviews.Apply(pending, 0, fieldVisible: false);
         Check(!reviews.Apply(first, first.AvailableIcon).CanOffer, "过场和事件临时隐藏标记不能解禁");
         reviews.Apply(pending, 0);
+        Check(!reviews.Apply(estimate, 0).CanOffer, "普通条件通过不能单独解除服务窗口拒绝");
         Check(reviews.Apply(first, first.AvailableIcon).CanOffer && plan.TryOffer(first.Id),
             "游戏重新出现可接证据后恢复");
         var second = first with { Id = 70702, Accepted = true, CanOffer = false };

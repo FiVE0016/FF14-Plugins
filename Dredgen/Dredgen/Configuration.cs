@@ -106,6 +106,11 @@ public sealed partial class Configuration : IPluginConfiguration
     public bool PvpShowElixirOutline { get; set; } = true;
     public int PvpRadarSize { get; set; } = 100;
     public bool PvpRadarLocked { get; set; } = true;
+    // Position is a fraction of the space remaining around the square. Zero size uses the native anchor.
+    public bool PvpCrystalAreaLocked { get; set; }
+    public int PvpCrystalAreaSize { get; set; }
+    public float PvpCrystalAreaX { get; set; }
+    public float PvpCrystalAreaY { get; set; }
     public float PvpRadarX { get; set; } = 100;
     public float PvpRadarY { get; set; } = 45;
     public float PvpRadarAngle { get; set; }

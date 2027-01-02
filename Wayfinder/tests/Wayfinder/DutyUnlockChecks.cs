@@ -108,6 +108,11 @@ internal static partial class Program
             !run.Reopen(false, 12000) && !run.Reopen(false, 14000), "不重复开启、不转向他人，最后一项后不再重开");
         run.Reset();
         Check(!run.Active && !run.Sent(heavy.Instance) && run.Begin(owner, heavy, true, 15000) &&
-            run.Expired(195001), "重置清空进度，超时无回执应结束等待");
+            run.Expired(195001) && run.Expired(195001, true), "有菜单停留也不能无限等待回执");
+        run.Reset();
+        Check(run.Begin(owner, heavy, true, 200000) && run.Observe(heavy.Instance, true, 201000) &&
+            !run.Expired(238000, true) && !run.Reopen(true, 238000) && !run.Expired(239000) &&
+            !run.Reopen(false, 239000) && run.Reopen(false, 240000) && !run.Reopen(false, 242000),
+            "解锁回执后仍有长对白，退出后从头计时且只重开一次");
     }
 }

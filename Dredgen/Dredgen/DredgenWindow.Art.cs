@@ -7,12 +7,12 @@ namespace LocalToolkit;
 internal sealed partial class DredgenWindow
 {
     private static DredgenTheme.Style Skin => DredgenTheme.Active;
-    private static uint Heading => UiPaint.Ink(UiPart.Title, DredgenTheme.Ink(Skin.Text));
-    private static uint White => UiPaint.Ink(UiPart.Text, DredgenTheme.Ink(Skin.Text));
-    private static uint Soft => UiPaint.Ink(UiPart.Text, DredgenTheme.Ink(Skin.Secondary));
-    private static uint Muted => UiPaint.Ink(UiPart.Muted, DredgenTheme.Ink(Skin.Muted));
-    private static uint Accent => UiPaint.Ink(UiPart.Accent, DredgenTheme.Ink(Skin.Accent));
-    private static uint Line => Surface(UiPart.Border, Skin.Border, 178);
+    private static uint Heading => SuiteColors.TitleInk;
+    private static uint White => SuiteColors.TitleInk;
+    private static uint Soft => SuiteColors.TextInk;
+    private static uint Muted => SuiteColors.MutedInk;
+    private static uint Accent => UiPaint.Pack(ToolboxUi.Accent);
+    private static uint Line => SuiteColors.Rule;
     private static uint Surface(UiPart part, uint rgb, uint alpha) =>
         UiPaint.Ink(part, ToolboxUi.Backdrop(DredgenTheme.Ink(rgb, alpha)));
 
@@ -26,34 +26,15 @@ internal sealed partial class DredgenWindow
 
     private void DrawHeading(Vector2 start, float width, float height, float pad, float em)
     {
-        var draw = ImGui.GetWindowDrawList();
         var (_, _, _, name, subtitle) = Navigation[(int)(view == View.Manual
             ? MaintenancePanel.PvpPage.Manual : MaintenancePanel.ActivePage)];
         if (!string.IsNullOrWhiteSpace(search)) (name, subtitle) = ("搜索结果", "按功能、技能或命令查找");
         else if (view == View.Favorites) (name, subtitle) = ("我的收藏", "常用功能与设置");
-        var end = start + new Vector2(width, height);
-        var text = start + new Vector2(pad + .65f * em, .5f * height);
-        var left = text.X + ImGui.CalcTextSize(name).X + 1.28f * em;
-        var subWidth = ImGui.CalcTextSize(subtitle).X;
-        var showSub = left + subWidth <= end.X - pad;
-        var patternX = Math.Max(left + (showSub ? subWidth : 0) + em, start.X + width * .55f);
-        draw.PushClipRect(start, end, true);
-        try
-        {
-            draw.AddRectFilled(start, end, Surface(UiPart.Header, Skin.Panel, 150));
-            if (end.X - patternX >= 3 * em)
-                Pattern(DredgenTheme.Current, new(patternX, start.Y), end);
-            draw.AddRectFilled(new(start.X + pad, text.Y - .5f * em),
-                new(start.X + pad + .17f * em, text.Y + .5f * em), Accent);
-            Text(text, name, Heading);
-            if (showSub)
-            {
-                draw.AddCircleFilled(new(left - .62f * em, text.Y), .085f * em, Accent, 8);
-                Text(new(left, text.Y), subtitle, Muted);
-            }
-        }
-        finally { draw.PopClipRect(); }
+        SuiteUi.Heading(start, width, height, pad, em, name, subtitle, Accent, Heading, Muted,
+            Surface(UiPart.Decoration, Skin.Accent, 135), HeadingArt);
     }
+
+    private void HeadingArt(Vector2 a, Vector2 b, uint _) => Pattern(DredgenTheme.Current, a, b);
 
     private const int ContourSamples = 65;
     private static readonly float[][] Contours = CreateContours();
@@ -95,11 +76,11 @@ internal sealed partial class DredgenWindow
     {
         var hit = Hit("##" + glyph, center - new Vector2(.87f * em), new Vector2(1.74f * em));
         var hovered = PointerOverItem();
-        var hover = hovered || ImGui.IsItemFocused();
+        var hover = hovered || (ImGui.IsItemFocused() && !ImGui.GetCurrentContext().NavDisableHighlight);
         if (hovered) ImGui.SetTooltip(hint);
         if (hover || active)
             ImGui.GetWindowDrawList().AddRectFilled(center - new Vector2(.83f * em), center + new Vector2(.83f * em),
-                Surface(active ? UiPart.Selected : UiPart.Hover, active ? Skin.Pressed : Skin.Raised, 176), .21f * em);
+                ToolboxUi.Colors.ControlFill(active, hover), .21f * em);
         Icon(glyph, center, em * 1.08f, active ? Accent : hover ? White : Soft);
         return hit;
     }
@@ -110,7 +91,7 @@ internal sealed partial class DredgenWindow
     private static void Icon(Glyph glyph, Vector2 center, float size, uint color)
     {
         var d = ImGui.GetWindowDrawList();
-        var stroke = Math.Max(1.15f, size * .078f);
+        var stroke = SuiteUi.IconStroke(ImGui.GetFontSize());
         var unit = size / 24;
         Vector2 P(float x, float y) => center + new Vector2(x - 12, y - 12) * unit;
         void L(float x, float y, float a, float b) => d.AddLine(P(x, y), P(a, b), color, stroke);

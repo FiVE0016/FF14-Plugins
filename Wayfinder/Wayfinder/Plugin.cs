@@ -32,10 +32,13 @@ public sealed class Settings : IPluginConfiguration
     public bool AutoHandleScenes { get; set; } = true;
     public bool KeepRunningWhenHidden { get; set; } = true;
     public bool PluginStopOnly { get; set; }
+    public bool SeparateRecordsWindow { get; set; }
     public bool AllScroll { get; set; }
     public bool MapScroll { get; set; }
     public bool AllSortById { get; set; }
     public bool MapSortById { get; set; }
+    public bool QuestJobSwitch { get; set; }
+    public bool MapPrerequisites { get; set; }
     public bool ContinueChain { get; set; } = true;
     public bool SkipWeaponQuests { get; set; } = true;
     public bool CloseTaskWindows { get; set; } = true;
@@ -44,13 +47,14 @@ public sealed class Settings : IPluginConfiguration
     public bool StartOnAccept { get; set; } = true;
     public bool SkipOnAccept { get; set; }
     public bool AdvanceOnAccept { get; set; } = true;
-    internal bool HandleOffer => SkipOnAccept || AdvanceOnAccept;
+    internal bool HandleOffer => SkipOnAccept || AdvanceOnAccept || SkipDialogue;
+    internal bool ChooseOnAccept => SelectOptions && (SkipOnAccept || AdvanceOnAccept);
     internal bool WatchOffers => HandleOffer || StartOnAccept;
     public bool FreeAdvance { get; set; }
     public bool FreeChoices { get; set; }
     public bool AutoUnlockDuties { get; set; }
     public int ReadingSpeed { get; set; } = QuestInteraction.DefaultReadingSpeed;
-    internal bool FreeEnabled => FreeAdvance || FreeChoices || AutoUnlockDuties;
+    internal bool FreeEnabled => FreeAdvance || FreeChoices || AutoUnlockDuties || SkipDialogue;
     public bool Advance { get; set; } = true;
     public bool SkipDialogue { get; set; }
     public bool SkipCutscenes { get; set; }
@@ -96,6 +100,7 @@ public sealed partial class Plugin : IDisposable
     private readonly ITextureProvider textures;
     private Settings options;
     private readonly IPlayerState identity;
+    private readonly IPartyList party;
     private readonly AetheryteTravel crystals;
     private readonly RideController ride;
     private long pendingInteraction;
@@ -104,7 +109,7 @@ public sealed partial class Plugin : IDisposable
     private readonly Expedition run = new();
     private readonly WayNavigation nav;
     private readonly QuestInteraction dialog;
-    private readonly QuestCutscene cutscene;
+    private readonly QuestCutscene cutscene, dutyScene;
     private readonly ScreenWait screen = new();
     private bool InMovie => flags[ConditionFlag.WatchingCutscene] || flags[ConditionFlag.WatchingCutscene78] ||
         flags[ConditionFlag.OccupiedInCutSceneEvent];
@@ -159,7 +164,7 @@ public sealed partial class Plugin : IDisposable
                 "采购默认关闭。在「设置」的「任务物品采购」填每件最高价，开启自动交付，再勾选自动购买。连续执行会按背包缺口比较金币商店和市场含税价格。",
                 "可选是否包含其他大区。超限会保留任务，批量执行继续下一项。交通费另计。"),
             new StarterGuide.Step("查看记录或停止",
-                "点击左下角「执行记录」或窄窗口顶栏的时钟按钮打开独立小窗。关窗只会隐藏界面。要结束行程，点「停止执行」或输入 /wf stop。",
+                "点击左下角「执行记录」或顶栏时钟查看记录，默认在主窗口显示。想单独查看，可在「设置」开启「执行记录使用独立窗口」。关窗不会停止任务，点「停止执行」或输入 /wf stop 即可停止。",
                 "输入 /wf guide 可重看教程。若 /wf 被占用，改用 /wayfinder。"));
         options = pi.GetPluginConfig() as Settings ?? new();
         options.Upgrade();
@@ -170,7 +175,8 @@ public sealed partial class Plugin : IDisposable
         this.identity = identity;
         combatTargets = targets;
         run.CrossZones = options.CrossZones;
-        crystals = new(data, objects, client, flags, gui, party);
+        crystals = new(data, objects, client, flags, gui);
+        this.party = party;
         ride = new(flags, objects, client, data);
         ferry = new(data, objects, client, flags, gui, log);
         reader = new(data, objects);
@@ -183,13 +189,14 @@ public sealed partial class Plugin : IDisposable
             ReadingSpeed = () => LiveReadingSpeed,
         };
         cutscene = new(gui, flags, log) { OwnsInteraction = dialog.OwnsMovie };
+        dutyScene = new(gui, flags, log);
         nav = new(pi, log) { Territory = () => client.TerritoryType, Diagnostics = () => options.Diagnostics };
         nav.CanMeasureMotion = () => objects.LocalPlayer is { IsCasting: false, IsDead: false } &&
             !ride.Transition && Unsafe(false, true) == null;
         movement = new(pi, client, objects, flags, log);
         try
         {
-            const string help = "WAYFINDER · 打开任务列表，help 使用说明，guide 新手教程，records 切换执行记录小窗，settings 设置，hide 隐藏主窗，stop 停止，step 单步，lead 仅带路，start 连续执行所选任务。";
+            const string help = "WAYFINDER · 打开任务列表，help 使用说明，guide 新手教程，records 切换执行记录，settings 设置，hide 隐藏主窗，stop 停止，step 单步，lead 仅带路，start 连续执行所选任务。";
             main = commands.AddHandler("/wayfinder", new CommandInfo(Command) { HelpMessage = help });
             if (!main) throw new InvalidOperationException("/wayfinder 已被占用");
             alias = commands.AddHandler("/wf", new CommandInfo(Command) { HelpMessage = help, ShowInHelp = false });
@@ -423,6 +430,7 @@ public sealed partial class Plugin : IDisposable
     {
         // Revoke the intent before releasing external controllers. A late
         // callback or a failed cleanup cannot re-arm this execution.
+        EndQuestJob(false);
         var stoppedOwner = ExecutionOwner;
         npcLanding = null;
         ClearSearches();
@@ -441,7 +449,7 @@ public sealed partial class Plugin : IDisposable
         recovery.Clear();
         // A late completion or acceptance must not revive a stopped chain.
         if (run.QuestId != 0) handIns.Ignore(journeyOwner, run.QuestId);
-        if (seeking != null) handIns.Ignore(ExecutionOwner, seeking.Id);
+        if (seeking is { DutyEventId: 0 }) handIns.Ignore(ExecutionOwner, seeking.Id);
         if (acceptance.Active) handIns.Ignore(identity.ContentId, acceptance.Quest);
         manualUntil = retryPoll = readBackoff = 0;
         dialog?.Free.Stop();
@@ -478,6 +486,7 @@ public sealed partial class Plugin : IDisposable
         ride.Reset();
         dialog.Reset();
         cutscene.Reset();
+        dutyScene.Reset();
         screen.Reset();
         sceneGrace = resumeUi = nextMoviePage = dialogEnd = 0;
     }
@@ -553,7 +562,7 @@ public sealed partial class Plugin : IDisposable
         var playback = QuestInteraction.Playback(dialog.Accepting, options.AdvanceOnAccept, options.SkipOnAccept,
             options.Advance, options.SkipDialogue, options.SkipCutscenes);
         var outcome = dialog.Poll(now, playback.Advance, !dialog.Accepting && options.HandIn, playback.Rapid,
-            options.SelectOptions, options.AnswerStyle, cinematic, trustedCinematic: !cinematic || cutscene.TrustedDialog,
+            dialog.Accepting ? options.ChooseOnAccept : options.SelectOptions, options.AnswerStyle, cinematic, trustedCinematic: !cinematic || cutscene.TrustedDialog,
             allowHidden: options.AutoHandleScenes, crossZones: options.CrossZones, reading: playback.Reading);
         if (dialog.Observed || dialog.OutcomeObserved) run.ObserveResponse();
         if (dialog.OptionalRewardOpen) run.MarkRewardWindow(dialog.RequestSent);
@@ -877,7 +886,8 @@ public sealed partial class Plugin : IDisposable
                 !nav.Running && !nav.Stopping && !nav.ManualMovement && !ride.Transition && !ride.Mounted))
             return;
         if (openDialogue)
-            dialog.PollFree(now, options.FreeAdvance, options.FreeChoices, options.AnswerStyle, InMovie);
+            dialog.PollFree(now, options.FreeAdvance, options.FreeChoices, options.AnswerStyle, InMovie,
+                options.SkipDialogue, identity.ContentId, client.TerritoryType);
     }
 
     private readonly HandInWatch handIns = new();
@@ -932,6 +942,13 @@ public sealed partial class Plugin : IDisposable
         {
             if (client.IsLoggedIn && !flags[ConditionFlag.BetweenAreas] && !flags[ConditionFlag.BetweenAreas51])
                 dialog.ObserveWindowExit(now);
+            if (dutyVisit is { } visit && (flags[ConditionFlag.LoggingOut] ||
+                identity.ContentId != 0 && identity.ContentId != visit.Binding.Player ||
+                !client.IsLoggedIn && !flags[ConditionFlag.BetweenAreas] && !flags[ConditionFlag.BetweenAreas51]))
+            {
+                Stop("角色已变化，已撤销副本解锁交互。");
+                return;
+            }
             var owned = !Executing || Expedition.OwnsCharacter(ExecutionOwner, identity.ContentId,
                 client.IsLoggedIn, flags[ConditionFlag.LoggingOut]);
             var otherPathfinder = !nav.Pathfinder.Active && (Executing || nav.Running || acceptance.Active ||
@@ -943,6 +960,15 @@ public sealed partial class Plugin : IDisposable
             if (now < readBackoff) return;
             nav.ClearWaterKey();
             nav.SampleMovement(now < typingUntil, pluginStopOnly: false, cinematic: InMovie);
+            TickQuestJob(now);
+            if (QuestJobInterruption is { } interruption)
+            {
+                if (MapActive) Stop(interruption);
+                else EndQuestJob(false);
+                hint = interruption;
+                hintUntil = now + 10000;
+                return;
+            }
             ObserveTransfer(now);
             if (run.RestoreRequest()) Recover("正在重新核实原任务及行程。", failure: false);
             if (procurement != null && !recovery.Pending && passage == null && pathfinderTrip == null &&
@@ -972,7 +998,6 @@ public sealed partial class Plugin : IDisposable
                 return;
             }
             if (pathfinderTrip is { } path) { FollowPathfinder(path, now); return; }
-            CheckPartyTravel(now);
             if (owned) ReleaseReachableStand(now);
             if (UpdateCity(now) || UpdateTransport(now) || UpdateCombat(now)) return;
             if (recovery.Pending) return;
@@ -992,7 +1017,7 @@ public sealed partial class Plugin : IDisposable
                 checkedCompletion = run.Revision;
             }
             ObserveHandIns(now);
-            if (options.FreeEnabled && (Executing || acceptance.Active))
+            if (dutyVisit == null && options.FreeEnabled && (Executing || acceptance.Active))
             {
                 dialog.Free.Stop();
                 dialog.CancelUnlocks();
@@ -1066,7 +1091,8 @@ public sealed partial class Plugin : IDisposable
                 return;
             }
             if (now < next || initialized && !open && !run.Active) return;
-            next = now + (run.Active ? 220 : 1100);
+            var fastTalk = run.State == Journey.Verifying && dialog.Active && options.SkipDialogue && dialog.ResumeTalk;
+            next = now + (fastTalk ? 120 : run.Active ? 220 : 1100);
             if (flags[ConditionFlag.BetweenAreas] || flags[ConditionFlag.BetweenAreas51] ||
                 client.TerritoryType == 0 || client.TerritoryType > ushort.MaxValue ||
                 objects.LocalPlayer is not { } player) { context = "正在切换地图。"; return; }
@@ -1116,7 +1142,7 @@ public sealed partial class Plugin : IDisposable
                 if (open && page == View.Quests && run.State == Journey.Idle && context == "" &&
                     run.ForMode(RouteMode.Lead, goals, zone, position) is { } preview)
                     navigationHint = nav.PluginHint(now, NavigationGuide.Need(preview, zone, position,
-                        options.Teleport && !PartyTravel, ride.Stable, ride.Flying, ride.InWater));
+                        options.Teleport, ride.Stable, ride.Flying, ride.InWater));
                 return;
             }
 #if JOURNAL
@@ -1268,6 +1294,7 @@ public sealed partial class Plugin : IDisposable
         if (disposed) return;
         CommitReadingSpeed();
         disposed = true;
+        EndQuestJob(false);
         ResetHudRecovery();
         tactics.Flush(long.MaxValue);
         EndEmote(Environment.TickCount64);

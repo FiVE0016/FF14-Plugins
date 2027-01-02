@@ -40,10 +40,15 @@ internal static partial class ToolboxHelp
             "水晶路线、战术点和终点", "用细线显示整条推进路线，空心菱形为战术点，双框方块为终点。",
             ["路线跟随地图缩放和旋转，颜色沿用事件标记。七张地图按国服历史轨迹绘制，关闭后仍可单独显示占领圈。"]);
 
+        internal static readonly HelpTopic CrystalLayout = new(
+            "锁定水晶冲突大地图", "固定大图的位置和大小。锁定后仍可缩放、平移图内视野或关闭大图。",
+            ["鼠标移入大图后，点击右上角的锁切换。未锁定时，拖动全图移动窗口，拖动右下角调整大小。松手后保存。",
+             "跟随镜头转向和临时回正时保持图内比例。放大后拖动图面只平移视野，双击还原全图。恢复大图位置和大小会重新使用默认布局，保留锁定状态。"]);
+
         internal static readonly HelpTopic Crystal = new(
             "水晶冲突独立小地图", "在局外记住小地图的位置和大小。进入水晶冲突后独立绘制，无需原版小地图窗口。",
             ["需要先开启小地图接管。没有可用布局时暂放右上角，离开水晶冲突后自动记住可见的原版位置。",
-             "左键单击水晶冲突小地图可在左上角展开战术大地图。再点一次或点击大图右上角关闭。大图内可滚轮缩放、拖动平移、双击还原全图。",
+             "单击小地图展开战术大地图，默认在左上角。再点一次或点击大图右上角关闭。图内滚轮缩放，放大后拖动平移，双击还原全图。",
              "AETHER GHOST「小地图层级」在局内也可切换置顶、置底或原版。未接入 AETHER GHOST 时沿用局外记录。卫月插件窗口有独立的显示顺序。",
              "小地图旁的加减按钮只改变水晶冲突视野。鼠标穿透开启时按住穿透操作键（默认 Ctrl）操作。关闭此项可改回跟随原版。",
              "按住暂看原图键（默认 Alt）或切回原版会收起独立图。若游戏隐藏原图，此时可能没有小地图。"]);
@@ -196,7 +201,7 @@ internal static partial class ToolboxHelp
 
         internal static readonly HelpTopic[] Settings =
         [
-            Large, LargeFollow, Mini, SwitchButton, Crystal, CrystalWheel, CrystalRange, CrystalCapture, CrystalRoute, FieldDiagnostics, FieldMarkers, SiteScale, ControlAreas, ShowFootprint, Circle, Square, Side, Gap, Range, Contours, Lower, Boundary, Cliff, Interval,
+            Large, LargeFollow, Mini, SwitchButton, CrystalLayout, Crystal, CrystalWheel, CrystalRange, CrystalCapture, CrystalRoute, FieldDiagnostics, FieldMarkers, SiteScale, ControlAreas, ShowFootprint, Circle, Square, Side, Gap, Range, Contours, Lower, Boundary, Cliff, Interval,
             MinorWidth, MajorWidth, BoundaryWidth, CliffWidth, Reset,
         ];
         internal static readonly HelpTopic[] Preview = [Scene, OpenViewer];

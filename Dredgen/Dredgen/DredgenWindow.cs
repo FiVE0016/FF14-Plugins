@@ -12,6 +12,7 @@ internal sealed partial class DredgenWindow(ToolboxPreferences preferences, PvpC
     // Keep the original ImGui ID so the quick panel retains its size and position.
     private const string QuickTitle = "PvP 战斗小窗###LocalToolkit.Pvp.Quick";
     private static readonly string Version = typeof(DredgenWindow).Assembly.GetName().Version?.ToString() ?? "";
+    private static readonly string BuildLabel = "v" + Version;
 
     private static readonly HelpTopic[] Topics = ToolboxHelp.Sections.SelectMany(s => s.Topics).ToArray();
     private enum View { Battle, Favorites, Manual }

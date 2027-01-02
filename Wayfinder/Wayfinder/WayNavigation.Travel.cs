@@ -89,7 +89,7 @@ internal sealed partial class WayNavigation
 
     internal bool Launch(Objective target, bool localOnly, FareMode fare, bool mount,
         bool flight, bool teleport, long now, bool afterFerry = false, bool swim = false, bool cityNetwork = false,
-        bool party = false, bool allowFreeWarps = false)
+        bool allowFreeWarps = false)
     {
         if (!Inspect(now, out var ready, out _, out _) || !ready || mtr == null || world == null || ManualMovement)
             return false;
@@ -100,8 +100,8 @@ internal sealed partial class WayNavigation
         if (provider == null) return false;
         var request = swim ? world.Swim(provider, target.Territory, target.Position) :
             world.Start(provider, target.Territory, target.Position, fare, mount,
-            flight && mount, localOnly, teleport, Expedition.Tolerance(target), afterFerry, MountId, Roulette, AutoPayFares, cityNetwork, party, allowFreeWarps);
-        MayTeleport = !localOnly && teleport && fare != FareMode.FreeOnly && !party;
+            flight && mount, localOnly, teleport, Expedition.Tolerance(target), afterFerry, MountId, Roulette, AutoPayFares, cityNetwork, allowFreeWarps);
+        MayTeleport = !localOnly && teleport && fare != FareMode.FreeOnly;
         selected = NavigationEngine.Realm;
         issuedBy = provider;
         local = request;

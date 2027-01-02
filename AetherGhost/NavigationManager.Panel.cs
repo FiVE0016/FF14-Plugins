@@ -35,7 +35,7 @@ internal sealed partial class NavigationManager
         Row("MappingTheRealm", snapshot.Realm);
 
         ImGui.Separator();
-        ImGui.TextWrapped("旗标、跨服、住宅、旅馆和军团行程优先使用 SPARROW 和游戏交通。寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。视线受阻时需要先核对地面路径，只走必要的距离。");
+        ImGui.TextWrapped("旗标、跨服、住宅、旅馆和军团行程优先使用 SPARROW 和游戏交通。寻路失败或不可用且费用设置允许时，可改用探路者。组队时可自行传送，跨服使用游戏菜单。视线受阻时需要先核对地面路径，只走必要的距离。");
         if (Flag is { } flag)
         {
             flag.DrawSettings();

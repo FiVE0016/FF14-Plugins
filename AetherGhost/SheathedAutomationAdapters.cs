@@ -14,6 +14,7 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
     private readonly Func<bool> isPaused = paused;
     internal DutyCountdownMonitor? Countdown { get; init; }
     internal Func<bool>? PauseMovement { get; init; }
+    internal Func<bool>? RaiseProtection { get; init; }
     internal Func<bool>? GuardedWrath { get; init; }
     internal ManualActionPriority? Manual { get; init; }
     private readonly Dictionary<string, List<TargetHarmonyPatch>> patches = new(StringComparer.Ordinal);
@@ -222,7 +223,8 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
 
     private static bool GuardAutoAttack(bool __0, ref bool __result)
     {
-        if (!ShouldSuppressAutoAttack(__0, Volatile.Read(ref current)?.Countdown?.Blocked == true)) return true;
+        var adapter = Volatile.Read(ref current);
+        if (!ShouldSuppressAutoAttack(__0, adapter?.Countdown?.Blocked == true || adapter?.RaiseProtection?.Invoke() == true)) return true;
         __result = false;
         return false;
     }

@@ -48,6 +48,7 @@ internal static partial class MaintenancePanel
             DrawCrystalSettings(prefs);
             ImGui.Spacing();
             CombatSection("水晶冲突 · 大小地图");
+            DrawCrystalAreaLayout(prefs);
             MapToggle(prefs, "水晶占领圆环", MapHelp.CrystalCapture, prefs.Current.PvpMap.CrystalCapture,
                 static (s, v) => s with { CrystalCapture = v });
             MapToggle(prefs, "水晶路线、战术点和终点", MapHelp.CrystalRoute, prefs.Current.PvpMap.CrystalRoute,
@@ -140,7 +141,7 @@ internal static partial class MaintenancePanel
         var old = prefs.Current.PvpMap.CrystalRange;
         var next = old;
         for (var i = 0; i < Math.Min(steps, 12); i++) next = PvpCrystalAnchor.Step(next, closer);
-        if (next != old) SaveMap(prefs, next, static (s, v) => s with { CrystalRange = v });
+        if (next != old) prefs.SetCrystalRange(next, Environment.TickCount64);
     }
 
     private static void DrawCrystalSettings(ToolboxPreferences prefs)
@@ -249,8 +250,16 @@ internal static partial class MaintenancePanel
         }
         else commit = PvpNumber.Float(key, ref value, min, max, "%.1f px", width, out active);
         if (active) pvpMapDraft = (id, frame, value);
-        if (commit && float.IsFinite(value) && value != saved)
-            SaveMap(prefs, Math.Clamp(value, min, max), change);
+        if (float.IsFinite(value) && value != saved)
+        {
+            // Only live-preview a pointer drag. Keep partial text and Ctrl-click
+            // edits local until the user commits the number.
+            if (topic == MapHelp.CrystalRange && active && ImGui.IsMouseDown(ImGuiMouseButton.Left) &&
+                !ImGui.GetIO().WantTextInput)
+                prefs.SetCrystalRange((int)value, Environment.TickCount64);
+            else if (commit)
+                SaveMap(prefs, Math.Clamp(value, min, max), change);
+        }
         if (ImGui.IsItemHovered()) ImGui.SetTooltip($"范围 {min:0.#}～{max:0.#}，按住 Ctrl 点击可直接输入。");
     }
 

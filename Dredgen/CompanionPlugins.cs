@@ -8,6 +8,8 @@ internal static class CompanionPlugins
     private static string? copied;
     private static long until;
 
+    internal static void CompatibilityWarning() => Heading("与 Daily Routines（DR）不兼容，请勿同时启用。");
+
     internal static void Draw(bool thanks = false)
     {
         ImGui.PushID("CompanionPlugins");
@@ -23,7 +25,7 @@ internal static class CompanionPlugins
                 return;
             }
 
-            Heading("兼容性公告  ·  Daily Routines（DR）");
+            CompatibilityWarning();
             ImGui.TextWrapped("非常遗憾，我们已下架现有的 Daily Routines（DR）兼容功能。后续开发将不再提供对 DR 的兼容支持，短期内也不会恢复。");
             ImGui.TextWrapped("DR 把许多会改变游戏正常逻辑的功能和我们认为符合游戏规范的便利功能放在一起。我们担心混用可能增加账号被检测的风险。多个插件同时改变同一行为，也很难判断故障是否由我们的插件引起。为了能复现问题、查明原因并修复自己的缺陷，我们不得不做出这个决定。");
 
@@ -39,11 +41,11 @@ internal static class CompanionPlugins
             Heading("本系列插件");
             Entry("WAYFINDER", "接着任务日志里的进度带路，处理对话、交付和领奖，串联同一区域的任务。",
                 "https://github.com/FiVE0016/FF14-Plugins/tree/main/Wayfinder");
-            Entry("AETHER GHOST", "把常用插件窗口合成一组页签，点屏幕角落的三角形收起或展开。还能排查功能冲突、回看故障。",
+            Entry("AETHER GHOST", "用 /agflag 前往地图旗标，管理常用插件窗口，排查功能冲突、回看故障。",
                 "https://github.com/FiVE0016/FF14-Plugins/tree/main/AetherGhost");
             Entry("DREDGEN", "在 PvP 中查看战术地图、追踪资源，赛后按场次复盘或导出匿名战报。",
                 "https://github.com/FiVE0016/FF14-Plugins/tree/main/Dredgen");
-            Entry("SPARROW", "按旗标或选中目标导航，预览本区路线，查看行程回放。",
+            Entry("SPARROW", "预览旗标路线，按选中目标或坐标导航，查看行程回放。",
                 "https://github.com/FiVE0016/FF14-Plugins/tree/main/Sparrow");
             Copy("复制本系列订阅地址", Home);
             if (Environment.TickCount64 < until && copied != null)

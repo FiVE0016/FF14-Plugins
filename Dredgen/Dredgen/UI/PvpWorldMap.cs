@@ -253,7 +253,7 @@ internal sealed partial class PvpWorldMap
     }
 
     private static void DrawScale(ImDrawListPtr draw, Vector2 start, Vector2 end, float scale, float unit,
-        RadarAxes? axes, PvpRadarColors colors)
+        RadarAxes? axes, PvpRadarColors colors, float northInset = 0)
     {
         float meters = 1;
         foreach (var m in (ReadOnlySpan<int>)[2, 5, 10, 20, 50, 100, 200, 500])
@@ -270,6 +270,6 @@ internal sealed partial class PvpWorldMap
         draw.AddLine(left - up, left, colors.ScaleInk, 1.5f);
         draw.AddLine(left, right, colors.ScaleInk, 1.5f);
         draw.AddLine(right - up, right, colors.ScaleInk, 1.5f);
-        DrawNorth(draw, new(end.X - 1.55f * unit, start.Y + 1.55f * unit), unit, axes, colors.North);
+        DrawNorth(draw, new(end.X - 1.55f * unit, start.Y + 1.55f * unit + northInset), unit, axes, colors.North);
     }
 }

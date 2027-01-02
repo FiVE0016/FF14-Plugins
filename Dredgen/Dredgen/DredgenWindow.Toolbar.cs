@@ -9,15 +9,17 @@ internal sealed partial class DredgenWindow
 {
     private long copiedUntil;
 
-    private void DrawToolbar(ImGuiWindowPtr root, Vector2 pos, float width, float height, float pad, float em, bool wide)
+    private void DrawToolbar(ImGuiWindowPtr root, Vector2 pos, float width, in SuiteUi.Layout layout, float em, bool wide)
     {
+        var height = layout.Bar;
+        var pad = layout.Inset;
         var draw = ImGui.GetWindowDrawList();
         var edge = pos + new Vector2(width, height);
-        draw.AddRectFilled(pos, edge, Surface(UiPart.Header, Skin.Base, 176));
+        draw.AddRectFilled(pos, edge, SuiteColors.Header);
         draw.AddLine(new(pos.X, edge.Y - 1), edge - Vector2.UnitY, Line);
-        var first = pos.Y + height * (wide ? .5f : .25f);
-        var mid = wide ? first : pos.Y + height * .75f;
-        var slot = Math.Clamp(width * .05f, em * 2.02f, em * 2.55f);
+        var first = layout.FirstY;
+        var mid = layout.MidY;
+        var slot = layout.Slot;
         var right = edge.X - pad;
         var close = new Vector2(right - slot * .5f, first);
         if (Tool(Glyph.Close, close, em, "关闭主窗口")) open = false;
@@ -61,7 +63,7 @@ internal sealed partial class DredgenWindow
         if (jobWidth >= nameWidth + box + .55f * em)
         {
             var start = new Vector2(left, first - box * .5f);
-            draw.AddRectFilled(start, start + new Vector2(box), Surface(UiPart.Decoration, Skin.Hover, 168), .3f * em);
+            draw.AddRectFilled(start, start + new Vector2(box), Surface(UiPart.Decoration, Skin.Badge, 168), .3f * em);
             Icon(job switch
             {
                 19 or 21 or 32 or 37 => Glyph.Shield,
@@ -99,10 +101,10 @@ internal sealed partial class DredgenWindow
         var b = new Vector2(switchEnd, first + r);
         if (held) draw.AddRectFilled(a - new Vector2(2), b + new Vector2(2), Surface(UiPart.Decoration, Skin.Accent, 42), r + 2);
         draw.AddRectFilled(a, b, UiPaint.Ink(held ? UiPart.ToggleOn : UiPart.ToggleOff,
-            DredgenTheme.Ink(held ? Skin.Pressed : Skin.Raised)), r);
+            UiPaint.Pack(held ? ToolboxUi.Colors.ToggleOn : SuiteColors.ToggleOff)), r);
         draw.AddRect(a, b, held ? Accent : Line, r);
         draw.AddCircleFilled(new(held ? b.X - r : a.X + r, first), .69f * r,
-            UiPaint.Ink(UiPart.Knob, DredgenTheme.Ink(held ? Skin.Text : Skin.Secondary)), 18);
+            UiPaint.Ink(UiPart.Knob, held ? 0xFAFFFCFCu : 0xEDBAB0B0u), 18);
         ToolboxHelp.Inline(ToolboxHelp.PvpRotation);
 
         if (wide) left = Math.Max(switchEnd + ToolboxHelp.InlineWidth + em * .68f, right - 17f * em);
@@ -156,7 +158,7 @@ internal sealed partial class DredgenWindow
         var reset = search.Length > 0;
         var back = !reset && returnQuery != null;
         var icon = right - left > 6 * em;
-        draw.AddRectFilled(a, b, Surface(UiPart.Input, Skin.Raised, 190), .24f * em);
+        draw.AddRectFilled(a, b, SuiteColors.Input, .24f * em);
         if (icon) Icon(Glyph.Search, new(left + .84f * em, mid), .9f * em, Muted);
         var input = left + (icon ? 1.24f * em : 0);
         ImGui.SetCursorScreenPos(new(input, a.Y));
@@ -192,12 +194,13 @@ internal sealed partial class DredgenWindow
         }
     }
 
-    private void DrawFooter(Vector2 pos, float width, float height, float pad, float em, bool wide)
+    private void DrawFooter(SuiteUi.Layout layout, float em, bool wide)
     {
         var draw = ImGui.GetWindowDrawList();
-        var mid = pos.Y + height * .5f;
-        draw.AddLine(pos, pos + new Vector2(width, 0), Line);
-        var right = pos.X + width - pad;
+        var footer = SuiteUi.DrawFooter(layout, em, Line);
+        var pos = footer.Start;
+        var mid = footer.Mid;
+        var right = footer.Right;
         if (wide)
         {
             var command = "/dredgen";
@@ -228,13 +231,10 @@ internal sealed partial class DredgenWindow
         var preview = MaintenancePanel.RadarPreviewRequested && !combat.Awareness.Active;
         var mode = preferences.Current.PvpWhileSheathed ? "收刀也输出" : "收刀暂停";
         var status = preview ? "局外预览    ·    模拟数据，不触发战斗操作或提示音" : $"{mode}    ·    {combat.ShortStatus}";
-        Icon(Glyph.Eye, new(pos.X + pad + .42f * em, mid), .9f * em, Muted);
-        var text = new Vector2(pos.X + pad + 1.42f * em, mid);
-        var end = new Vector2(right - em, pos.Y + height);
-        draw.PushClipRect(pos, end, true);
-        try { Text(text, status, Soft); }
-        finally { draw.PopClipRect(); }
+        Icon(Glyph.Eye, footer.Icon, .9f * em, Muted);
+        var end = new Vector2(right - em, footer.Bottom);
+        footer.Status(status, Soft, end.X, wide ? null : BuildLabel, Muted);
         if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(pos, end))
-            ImGui.SetTooltip(status);
+            ImGui.SetTooltip(wide ? status : status + "\n" + BuildLabel);
     }
 }

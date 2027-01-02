@@ -4,6 +4,7 @@ using Lumina;
 using Lumina.Excel.Sheets;
 using Wayfinder;
 using MapMarker = Lumina.Excel.Sheets.MapMarker;
+using TownRow = FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentTelepotTownData.AetheryteEntry;
 
 var path = args.FirstOrDefault() ?? Environment.GetEnvironmentVariable("FFXIV_SQPACK");
 if (args.Length > 1 || !Directory.Exists(path))
@@ -71,15 +72,66 @@ foreach (var city in cities)
     Check(transfer == new AetheryteHop(from.Id, to.Id, 133) &&
         AetheryteHop.Best([from], [to with { Group = 99 }], 132, 133, Vector3.One, Vector3.One) == null,
         "单导航从格里达尼亚新街经同一传送网到旧街，排除其他网络");
-    var a = new FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentTelepotTownData.AetheryteEntry
-        { AetheryteId = from.Id, TerritoryTypeId = 132, IsCurrent = true };
-    var b = new FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentTelepotTownData.AetheryteEntry
-        { AetheryteId = to.Id, TerritoryTypeId = 133 };
+    var a = new TownRow { AetheryteId = from.Id, TerritoryTypeId = 132 };
+    var b = new TownRow { AetheryteId = to.Id, TerritoryTypeId = 133 };
     var hop = transfer!.Value;
-    Check(hop.Index([a, b]) == 1 && hop.Index([b, a]) == 0 &&
-        hop.Index([b]) < 0 && hop.Index([a, b, b]) < 0 &&
-        hop.Index([a, b with { IsLocked = true }]) < 0 && hop.Index([a, b with { IsUnusable = true }]) < 0 &&
-        hop.Index([a, b with { TerritoryTypeId = 132 }]) < 0, "从当前列表确定唯一解锁目的地，拒绝不匹配的地点");
+    int Index(TownRow[] rows, int current = 0) => hop.Index(rows, current, 132, out _, out _);
+    Check(Index([a, b]) == 1 && Index([b with { IsCurrent = true }, a], 1) == 0 &&
+        Index([a with { IsCurrent = true }, b], 1) < 0,
+        "跨区传送按 CurrentAetheryte 行号核对当前站，不以行内显示标记推断");
+    Check(Index([a, b], -1) < 0 && Index([a, b], 2) < 0 && Index([a, b], 255) < 0 &&
+        Index([]) < 0 && Index([a]) < 0 && Index([a, b, a]) < 0 && Index([a, b, b]) < 0 &&
+        Index([a with { TerritoryTypeId = 133 }, b]) < 0 && Index([a, b with { TerritoryTypeId = 132 }]) < 0 &&
+        Index([a, b with { IsLocked = true }]) < 0 && Index([a, b with { IsUnusable = true }]) < 0,
+        "拒绝越界、缺站、重复站、区域不符及不可用目标");
+    Check(hop.Index([a, a, b], 0, 132, out var source, out var reason) < 0 && !source && reason.Contains("重复") &&
+        hop.Index([a, b with { IsLocked = true }], 0, 132, out source, out reason) < 0 && source && reason.Contains("锁定"),
+        "诊断区分来源归属冲突与目标锁定");
+}
+{
+    var city = AetheryteTravel.Network(1185, sheet, maps, markers);
+    foreach (var (from, to) in new[] { (221u, 224u), (224u, 220u) })
+    {
+        var hop = new AetheryteHop(from, to, 1185);
+        var entries = city.OrderByDescending(n => n.Id)
+            .Select(n => new TownRow { AetheryteId = n.Id, TerritoryTypeId = 1185 }).ToArray();
+        var current = Array.FindIndex(entries, row => row.AetheryteId == from);
+        var target = Array.FindIndex(entries, row => row.AetheryteId == to);
+        Check(current >= 0 && target >= 0 && city.Single(n => n.Id == from).Group == city.Single(n => n.Id == to).Group &&
+            hop.Index(entries, current, 1185, out _, out _) == target, $"图莱尤拉 {from} → {to} 全部显示位为零");
+        var state = new TownSelection();
+        TownAction TownPoll(long now, int row, TownRow[] menu, uint id = 55, nint address = 1, bool retry = false) =>
+            state.Inspect(hop, 1185, id, address, menu, row, now, retry, out _, out _);
+        var a = entries[current];
+        var b = entries[target] with { IsCurrent = true };
+        var extras = entries.Where(row => row.AetheryteId != from && row.AetheryteId != to).Take(2).ToArray();
+        var c = extras[0];
+        var d = extras[1];
+        Check(TownPoll(0, 0, [a, b]) == TownAction.Wait && TownPoll(180, 0, [a, b]) == TownAction.Wait &&
+            TownPoll(360, 0, [a, b, c, d]) == TownAction.Wait && TownPoll(720, 0, [a, b, d, c]) == TownAction.Wait &&
+            TownPoll(1080, 1, [b, a, d, c]) == TownAction.Wait &&
+            TownPoll(1440, 1, [b with { IsUnusable = true }, a, d, c]) == TownAction.Wait &&
+            TownPoll(1800, 1, [b, a, d, c]) == TownAction.Wait, "行数、顺序、起终点或禁用状态变化后重新等待稳定");
+        state.Interrupt();
+        Check(TownPoll(2160, 1, [b, a, d, c]) == TownAction.Wait && TownPoll(2500, 1, [b, a, d, c]) == TownAction.Submit &&
+            state.Submitted && TownPoll(7000, 1, [b, a], retry: true) == TownAction.Stop,
+            "等待输入或导航后重新核对，只能提交一次，已提交不重开");
+        state = new();
+        Check(TownPoll(0, 0, [a]) == TownAction.Wait && TownPoll(1900, 0, [a], retry: true) == TownAction.Wait &&
+            TownPoll(2500, 0, [a]) == TownAction.Wait && TownPoll(5000, 0, [a], retry: true) == TownAction.Reopen &&
+            TownPoll(6000, 0, [a], id: 66) == TownAction.Wait && TownPoll(12000, 0, [a], id: 66, retry: true) == TownAction.Wait &&
+            TownPoll(12180, 0, [a, b], id: 66) == TownAction.Wait && TownPoll(12540, 0, [a, b], id: 66) == TownAction.Submit,
+            "只允许一次重开本次菜单，重开后必须再次稳定才可提交");
+        state = new();
+        Check(TownPoll(0, 0, [a, b]) == TownAction.Wait && TownPoll(500, 0, [a, b], id: 56) == TownAction.Stop &&
+            TownPoll(500, 0, [a, b], address: 2) == TownAction.Stop, "原窗口被替换后不接管");
+        state = new();
+        Check(TownPoll(0, 0, [b, a]) == TownAction.Wait && TownPoll(5000, 0, [b, a], retry: true) == TownAction.Wait,
+            "未核对来源站时不关闭或重开菜单");
+        state.Interrupt(userInput: true);
+        Check(TownPoll(8500, 0, [a], retry: true) == TownAction.Wait && !state.Reopened,
+            "玩家输入后不自动重开");
+    }
 }
 var solution = AetheryteTravel.Network(1186, sheet, maps, markers);
 var centre = solution.Single(n => n.Id == 217);
@@ -121,11 +173,23 @@ foreach (var wrong in new[] {
 
 var free = Read(entry with { GilCost = 0 })!;
 Check(AetheryteTravel.Verify(free, [free], 0), "允许零报价");
-Check(!AetheryteTravel.Grouped(0, false, 0) && !AetheryteTravel.Grouped(1, false, 1),
-    "单人不限制大水晶传送");
-Check(AetheryteTravel.Grouped(2, false, 0) && AetheryteTravel.Grouped(1, false, 2) &&
-    AetheryteTravel.Grouped(0, true, 0) && AetheryteTravel.Grouped(0, false, -1),
-    "普通队伍、跨服队伍、团队和未确认的跨服成员数不允许大水晶传送");
+Check(WorldVisitParty.Classify(0, false, false) == WorldVisitGroup.Solo &&
+    WorldVisitParty.Classify(2, false, false) == WorldVisitGroup.Local &&
+    WorldVisitParty.Classify(0, true, false) == WorldVisitGroup.Local,
+    "仅明确单人时可委托探路者换服，本服小队及团队保留同服行程");
+Check(WorldVisitParty.Classify(0, false, true) == WorldVisitGroup.CrossWorld &&
+    WorldVisitParty.Classify(4, false, true) == WorldVisitGroup.CrossWorld &&
+    WorldVisitParty.Classify(1, false, false) == WorldVisitGroup.Unknown &&
+    WorldVisitParty.Classify(-1, false, false) == WorldVisitGroup.Unknown,
+    "跨服小队可使用游戏换服菜单，组队状态未明不委托可能退队的换服行程");
+var island = sites[216];
+var departure = new TeleportInfo { AetheryteId = 216, TerritoryId = 1185, GilCost = 750 };
+var islandQuote = AetheryteTravel.Quote(departure, island, 900, 129, true)!;
+Check(islandQuote is { Origin: 129, Territory: 1185 } &&
+    AetheryteTravel.Verify(islandQuote, [islandQuote], 750) &&
+    !AetheryteTravel.Verify(islandQuote, [islandQuote], 0) &&
+    !AetheryteTravel.Verify(islandQuote, [islandQuote with { Cost = 751 }], 750),
+    "海都到图莱尤拉可发起本人传送，仍拒绝超预算、禁付费和报价变化");
 Check(!AetheryteTravel.Verify(quote, [quote], 0), "禁付费不可发起普通付费传送");
 Check(!AetheryteTravel.Verify(quote, [quote], 324), "超出预算");
 Check(AetheryteTravel.Verify(quote, [quote], 325), "允许价格等于预算上限");

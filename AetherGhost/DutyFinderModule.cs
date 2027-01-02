@@ -25,6 +25,7 @@ internal sealed unsafe partial class DutyFinderModule : IDisposable
     private readonly IPluginLog log;
     private readonly DutyFinderBar bar;
     private readonly HashSet<nint> hidden = [];
+    private readonly HashSet<nint> shifted = [];
     private nint window;
     private uint windowId;
     private bool disposed, faulted, logged, reportedMismatch;
@@ -127,8 +128,7 @@ internal sealed unsafe partial class DutyFinderModule : IDisposable
             {
                 if (addon->Id == 0 || addon->RootNode == null || addon->UiFlagsHideCount != 0) return;
                 Attach(addon);
-                if (Registration(addon)) HideRows(addon);
-                else RestoreRows(addon);
+                Layout(addon);
                 return;
             }
             if (args is AddonReceiveEventArgs input && SameWindow(addon)) OnInput(phase, addon, input);
@@ -146,8 +146,7 @@ internal sealed unsafe partial class DutyFinderModule : IDisposable
         if (state == null || state->QueueInfo.QueueState != ContentsFinderQueueState.None || Agent(addon) == null)
             return false;
         if (Button(addon->JoinButton, 74, "参加"u8) && Button(addon->ClearSelectionButton, 73, "解除选择"u8) &&
-            addon->DutyList != null && addon->DutyList->OwnerNode != null &&
-            addon->DutyList->OwnerNode->AtkResNode.NodeId == 52) return true;
+            DutyTree(addon)) return true;
         if (!reportedMismatch && addon->JoinButton != null && addon->ClearSelectionButton != null)
         {
             reportedMismatch = true;
@@ -176,51 +175,122 @@ internal sealed unsafe partial class DutyFinderModule : IDisposable
     {
         if (renderer == null) return null;
         var node = renderer->GetNodeById(5);
-        if (node == null || node->Type < NodeType.Component || node->ParentNode == null ||
-            node->ParentNode->NodeId != 2 || renderer->GetTextNodeById(6) == null) return null;
-        var component = ((AtkComponentNode*)node)->Component;
-        return component != null && component->GetComponentType() == ComponentType.CheckBox ? node : null;
+        if (node == null || node->ParentNode == null || node->ParentNode->NodeId != 2 ||
+            renderer->GetTextNodeById(6) == null) return null;
+        // Type stores the raw ULD ID (1016 here). Only GetNodeType() returns
+        // the normalized Component value (10000). Use the client's typed lookup.
+        var box = node->GetAsAtkComponentCheckBox();
+        return box != null && (AtkResNode*)box->OwnerNode == node ? node : null;
     }
 
-    private void WalkRows(AtkComponentTreeList* list, bool hide)
+    // Button labels change while queued. Keep the list compact independently
+    // of whether registration is allowed, without hiding Status / Withdraw.
+    private void Layout(AddonContentsFinder* addon)
     {
-        if (list == null || list->Items.Count is <= 0 or > 4096) return;
-        var count = hide ? Math.Min(list->ItemCount, list->Items.Count) : list->Items.Count;
+        if (!DutyTree(addon) || gui.GameUiHidden || condition[ConditionFlag.BoundByDuty] || Agent(addon) == null)
+        {
+            RestoreRows(addon);
+            return;
+        }
+        if (Registration(addon))
+        {
+            Hide((AtkResNode*)addon->JoinButton->OwnerNode);
+            Hide((AtkResNode*)addon->ClearSelectionButton->OwnerNode);
+        }
+        else RestoreButtons(addon);
+
+        var count = WalkRows(addon->DutyList, true);
+        if (logged || count == 0) return;
+        logged = true;
+        log.Information("[任务界面优化] 已收起 {Count} 行勾选框，任务名和点击区域左移 20。", count);
+    }
+
+    private static bool DutyTree(AddonContentsFinder* addon) =>
+        addon->DutyList != null && addon->DutyList->OwnerNode != null &&
+        addon->DutyList->OwnerNode->AtkResNode.NodeId == 52;
+
+    private void RestoreButtons(AddonContentsFinder* addon)
+    {
+        if (addon->JoinButton != null) Reveal((AtkResNode*)addon->JoinButton->OwnerNode);
+        if (addon->ClearSelectionButton != null) Reveal((AtkResNode*)addon->ClearSelectionButton->OwnerNode);
+    }
+
+    // Slot 2 holds the checkbox or the multi-select conflict icon. Collapse
+    // the slot, leaving the native checkbox's enabled and checked bits alone.
+    private bool LayoutRow(AtkComponentListItemRenderer* renderer, bool compact)
+    {
+        var box = CheckBox(renderer);
+        if (box == null) return false;
+        var slot = box->ParentNode;
+        var label = renderer->GetTextNodeById(6);
+        if (label == null || slot->ParentNode != label->AtkResNode.ParentNode) return false;
+        var name = &label->AtkResNode;
+        var key = (nint)name;
+        if (compact && (name->X == DutyFinderDecision.NameLeft ||
+            name->X == DutyFinderDecision.CompactLeft && shifted.Contains(key)))
+        {
+            Hide(slot);
+            if (shifted.Add(key) || name->X != DutyFinderDecision.CompactLeft)
+                name->SetXFloat(DutyFinderDecision.CompactLeft);
+            return true;
+        }
+
+        Reveal(slot);
+        if (shifted.Remove(key) && name->X == DutyFinderDecision.CompactLeft)
+            name->SetXFloat(DutyFinderDecision.NameLeft);
+        return false;
+    }
+
+    private int WalkRows(AtkComponentTreeList* list, bool apply)
+    {
+        if (list == null || list->Items.Count is < 0 or > 4096) return 0;
+        var count = apply ? Math.Min(list->ItemCount, list->Items.Count) : list->Items.Count;
+        var matched = 0;
         for (int i = 0; i < count; ++i)
         {
             var item = list->Items[i].Value;
             if (item == null || item->Renderer == null || ((int)item->Type & 6) != 0) continue;
-            // Offscreen rows can reference a renderer now displaying another item.
-            if (hide && (item->IsHidden || item->Renderer->ListItemIndex != i)) continue;
-            var node = CheckBox(item->Renderer);
-            if (hide) Hide(node);
-            else
+            // Folded and offscreen items may still reference another row's renderer.
+            if (apply && (item->IsHidden || item->Renderer->ListItemIndex != i)) continue;
+            var compact = apply && item->UIntValues.Count >= 6 &&
+                DutyFinderDecision.Leaf((int)item->Type, item->UIntValues[1], item->UIntValues[5]);
+            if (LayoutRow(item->Renderer, compact)) ++matched;
+            if (!apply && shifted.Count == 0) break;
+        }
+        return matched;
+    }
+
+    // Scrolling can detach a live renderer from all tree items. Recover such
+    // rows via the native pool, never by dereferencing a saved address.
+    private void RestorePool(AtkComponentTreeList* list)
+    {
+        if (list == null || list->CategoryItemRendererList == null || list->NumCategoryRenderers > 32) return;
+        for (int i = 0; i < list->NumCategoryRenderers && shifted.Count != 0; ++i)
+        {
+            ref var pool = ref list->CategoryItemRendererList[i];
+            if (pool.NodeId != 6) continue;
+            LayoutRow(pool.AtkComponentListItemRenderer, false);
+            if (pool.NodeList == null || pool.NodeCount > 256) continue;
+            for (int j = 0; j < pool.NodeCount && shifted.Count != 0; ++j)
             {
-                Reveal(node);
-                if (hidden.Count == 0) break;
+                var node = pool.NodeList + j;
+                var renderer = node->GetAsAtkComponentListItemRenderer();
+                if (renderer != null && renderer->OwnerNode == node) LayoutRow(renderer, false);
             }
         }
     }
 
-    private void HideRows(AddonContentsFinder* addon)
-    {
-        Hide((AtkResNode*)addon->JoinButton->OwnerNode);
-        Hide((AtkResNode*)addon->ClearSelectionButton->OwnerNode);
-        WalkRows(addon->DutyList, true);
-        if (logged) return;
-        logged = true;
-        log.Information("[任务界面优化] 已核对报名按钮和任务树，记录 {Count} 行。", addon->DutyList->Items.Count);
-    }
-
-    // Always resolve live nodes through their owner. Never dereference a saved
-    // renderer address: scrolling, changing tabs and refreshing rebuild the tree.
     private void RestoreRows(AddonContentsFinder* addon)
     {
-        if (hidden.Count == 0) return;
-        if (addon->JoinButton != null) Reveal((AtkResNode*)addon->JoinButton->OwnerNode);
-        if (addon->ClearSelectionButton != null) Reveal((AtkResNode*)addon->ClearSelectionButton->OwnerNode);
-        WalkRows(addon->DutyList, false);
+        if (hidden.Count == 0 && shifted.Count == 0) return;
+        RestoreButtons(addon);
+        if (shifted.Count != 0 && DutyTree(addon))
+        {
+            WalkRows(addon->DutyList, false);
+            if (shifted.Count != 0) RestorePool(addon->DutyList);
+        }
         hidden.Clear();
+        shifted.Clear();
     }
 
     private void Detach(AddonContentsFinder* addon)
@@ -230,6 +300,7 @@ internal sealed unsafe partial class DutyFinderModule : IDisposable
         if (!SameWindow(addon)) addon = null;
         if (addon != null) RestoreRows(addon);
         hidden.Clear();
+        shifted.Clear();
         window = 0;
         windowId = 0;
         inputEvent = 0;
@@ -249,6 +320,7 @@ internal sealed unsafe partial class DutyFinderModule : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        booking = null;
         framework.Update -= Tick;
         pi.UiBuilder.Draw -= Draw;
         lifecycle.UnregisterListener(OnEvent);

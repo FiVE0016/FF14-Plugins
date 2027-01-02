@@ -698,8 +698,8 @@ internal sealed class Expedition
         return true;
     }
 
-    // A party can form on any intermediate map. Keep the quest, mode,
-    // step count and journal stamp without claiming we reached the target.
+    // Replan from intermediate maps without claiming we reached the target.
+    // Keep the quest, mode, step count and journal stamp.
     internal bool Reroute(ushort territory, long now)
     {
         if (State != Journey.Travelling || territory == 0) return false;
@@ -1042,7 +1042,7 @@ internal sealed class RecoveryPolicy
         if (attempted is not { } key) return;
         failed = key;
         failedAt = origin;
-        // One transient retry. Then let position, destination, party, money or
+        // One transient retry. Then let position, destination, money or
         // settings invalidate the failure immediately. Probe for graph updates
         // more slowly, since an external navigation mesh can finish later.
         probeAt = now + (++misses switch { 1 => 5000, 2 => 30000, _ => 120000 });

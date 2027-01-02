@@ -230,7 +230,7 @@ internal sealed partial class QuickWorldVisit
                 if (client.TerritoryType != city.CityZone || Vector3.Distance(actor.Position, city.Point) > 5)
                 {
                     if (!TryWaypoint(now, city.CityZone, city.Point, 5, city.City + "大水晶", city.Hub))
-                        End("未找到前往主城的可用路线，请检查寻路插件、组队、传送解锁和费用设置。");
+                        End("未找到前往主城的可用路线，请检查寻路插件、传送解锁和费用设置。");
                     return;
                 }
             }

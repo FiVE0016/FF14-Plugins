@@ -185,13 +185,13 @@ internal static partial class Program
             "SPARROW 不可用时保持旧版 MTR 接口不明的扣费保护");
         foreach (var mode in Enum.GetValues<FareMode>())
         foreach (var canTeleport in new[] { false, true })
-        foreach (var grouped in new[] { false, true })
+        foreach (var pay in new[] { false, true })
         foreach (var enabled in new[] { false, true })
         foreach (var unsettled in new[] { false, true })
         {
-            TravelFares policy = new(mode, enabled, true, unsettled);
-            Check(policy.NativeCrystals(canTeleport, grouped) == (canTeleport && enabled && !grouped && !unsettled),
-                "原生水晶同时检查导航能力、玩家开关、组队和未结算保护");
+            TravelFares policy = new(mode, enabled, pay, unsettled);
+            Check(policy.NativeCrystals(canTeleport) == (canTeleport && enabled && !unsettled),
+                "原生水晶检查导航能力、传送开关和未结算保护，独立于购票开关");
         }
     }
 }

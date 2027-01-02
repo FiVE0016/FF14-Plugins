@@ -45,6 +45,7 @@ internal sealed class DutyCountdownMonitor : IDisposable
     }
 
     internal string Status => status;
+    internal long CurrentInstance => policy.CurrentInstance;
 
     private static unsafe float? ActiveSeconds()
     {

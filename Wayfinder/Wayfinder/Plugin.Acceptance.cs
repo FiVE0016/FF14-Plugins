@@ -316,7 +316,7 @@ public sealed partial class Plugin
         if (fresh && options.Diagnostics)
             log.Information("[WAYFINDER] 新接任务 {Quest} 阶段 {Stage}，登记后自动执行 {Start}，接取剧情 {Mode}。",
                 acceptance.Quest, acceptance.Stage, acceptance.PendingStart != 0,
-                options.SkipOnAccept ? "按跳过设置" : options.AdvanceOnAccept ? "正常翻页" : "手动");
+                playback.Rapid ? "快速翻页" : playback.Advance ? "正常翻页" : "手动");
         if (!options.HandleOffer)
         {
             if (acceptance.Active || dialog.Accepting) EndAcceptance();
@@ -367,7 +367,7 @@ public sealed partial class Plugin
             }
         }
         if (dialog.AcceptanceBlocker() is { } blocked &&
-            !(blocked == "SelectYesno" && options.SelectOptions && !InMovie && dialog.Accepting))
+            !(blocked == "SelectYesno" && options.ChooseOnAccept && !InMovie && dialog.Accepting))
         {
             if (blocked == "JournalAccept" && (acceptance.Introducing || acceptance.ClosingOffer(now))) return;
             EndAcceptance(blocked);

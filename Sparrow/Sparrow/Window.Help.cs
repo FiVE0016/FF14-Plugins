@@ -7,15 +7,17 @@ public sealed partial class Plugin
     private static void Features()
     {
         Section("开始导航");
-        ImGui.TextWrapped("选中角色或物品，或在游戏地图上按 Ctrl 加鼠标右键插旗。在「路线导航」先预览，再按需选择前往或飞往。飞行需先骑乘，水下导航需先潜水。");
-        ImGui.TextWrapped("跨区旗标会经已核实的免费步行出口前往。飞行中请先着陆。由其他插件安排的传送和任务，请在发起插件中设置。");
+        ImGui.TextWrapped("在游戏地图上按住 Ctrl 并点击鼠标右键插旗。输入 /sparrow preview flag 可预览本区路线，角色会留在原地。前往旗标请先在 AETHER GHOST 核对费用和坐骑设置。输入 /agflag 后由 AETHER GHOST 自动选路，条件允许时可飞行。输入 /agflag stop 结束整趟行程。");
+        ImGui.TextWrapped("选中角色或物品后，输入 /sparrow preview target 预览路线，或用 /sparrow target 前往。已骑乘且允许飞行时，可用 /sparrow fly target 飞往选中目标。水下导航需先潜水。跨区步行使用已核实的免费地图出口。");
         Section("看懂路线图");
         ImGui.TextWrapped("地图上方为北。白点是你，浅绿色是终点，青色是已走轨迹，蓝紫色是本区全程规划，黄色是当前路段。红圈表示现场威胁，灰圈表示远处推测范围。绿色和橙色散点表示近处地面与网格边界。");
-        ImGui.TextWrapped("拖动平移，滚轮缩放，双击放大或还原。点击「适应路线」重置视野。只有完整路线才显示预计余程，否则显示终点直距。预计时间不含交互、战斗和换区。");
+        ImGui.TextWrapped("拖动平移，滚轮缩放，双击放大或还原。点顶部带圆点的方框可看全程。底栏显示本区余程，路线不完整时显示终点直距。预计时间不含交互、战斗和换区。");
+        Section("诊断与回放");
+        ImGui.TextWrapped("点顶部信息图标可查看网格缓存、速度和重规划次数。在「故障回放」页用圆形箭头刷新记录，有异常记录时点警示三角形查看最近异常。逐帧查看时，信息图标可展开该帧的位置、输入来源和预计落点。");
         Section("暂停和结束");
         ImGui.TextWrapped("手动移动时会暂让控制。松开按键并站稳后，自主导航会继续。关闭窗口不会停止移动。点击停止按钮或输入 /sparrow stop 可结束自主导航。要结束外部行程，请在发起插件中停止。");
         Section("常用命令");
-        ImGui.TextWrapped("/sparrow map   打开大图\n/sparrow preview flag   预览旗标\n/sparrow target   前往选中目标\n/sparrow fly flag   飞往旗标\n/sparrow go X Y Z   按世界坐标前往\n/sparrow travel 区域号 X Y Z   跨区步行\n/sparrow replay   只读回放\n/sparrow settings   打开设置\n/sparrow guide   重新阅读教程");
+        ImGui.TextWrapped("/sparrow map   打开大图\n/sparrow preview flag   预览旗标路线\n/sparrow preview target   预览目标路线\n/sparrow target   前往选中目标\n/sparrow fly target   飞往选中目标\n/sparrow go X Y Z   按世界坐标前往\n/sparrow travel 区域号 X Y Z   跨区步行\n/sparrow stop   停止自主导航\n/sparrow replay   只读回放\n/sparrow settings   打开设置\n/sparrow guide   重新阅读教程");
     }
 
     private static void Changes()

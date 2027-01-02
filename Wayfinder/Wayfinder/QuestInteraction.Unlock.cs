@@ -92,18 +92,41 @@ internal sealed unsafe partial class QuestInteraction
         return binding != default;
     }
 
-    private bool ReadDutyMenu(AtkUnitBase* icon, AtkUnitBase* text, out string[] labels, out uint disabled,
-        out int hash)
+    private readonly record struct DutyMenu(string[] Labels, uint Disabled, string Heading, int Hash);
+
+    private bool ReadDutyMenu(AtkUnitBase* window, AtkUnitBase* scene, out DutyMenu menu)
     {
-        disabled = 0;
-        if (ReadMenu(icon, text, null, out labels, out _, out hash, out _) < 1) return false;
-        var list = icon != null ? ((AddonSelectIconString*)icon)->PopupMenu.PopupMenu.List :
-            ((AddonSelectString*)text)->PopupMenu.PopupMenu.List;
-        if (list == null || list->GetItemCount() != labels.Length) return false;
-        for (var i = 0; i < labels.Length; ++i)
-            if (list->GetItemDisabledState(i)) disabled |= 1u << i;
-        hash = HashCode.Combine(hash, disabled, (nint)icon, (nint)text);
+        menu = default;
+        if (!ReadyDialogue(window)) return false;
+        if (scene != null)
+        {
+            if (ReadMenu(null, null, scene, out var labels, out var question, out var stamp, out var disabled) < 1)
+                return false;
+            menu = new(labels, disabled, question, HashCode.Combine(stamp, (nint)scene));
+            return true;
+        }
+        // The visible list can be longer than PopupMenu.EntryNames. Preserve
+        // its real indices even for a long, partially scrolled menu.
+        var icon = window->NameString == "SelectIconString";
+        var heading = icon ? "" : NodeText(window->GetTextNodeById(2));
+        if (QuestAnswers.Sensitive(heading) || QuestAnswers.Operation(heading) ||
+            ReadOfferList(window, icon, out _) is not { } visible || visible.Labels.Any(string.IsNullOrWhiteSpace))
+            return false;
+        menu = new(visible.Labels, visible.Disabled, heading, HashCode.Combine(visible.Hash, heading, (nint)window));
         return true;
+    }
+
+    private bool SameDutyMenu(AtkUnitBase* window, AtkUnitBase* scene, DutyMenu before, Binding binding,
+        DutyVisit? visit, bool evidence)
+    {
+        if (ReadInput() != InputState.Clear || AcceptanceBlocker() != null || gui.GameUiHidden ||
+            Find("CutSceneSelectString") != scene ||
+            Find("SelectString") != (scene == null && window->NameString == "SelectString" ? window : null) ||
+            Find("SelectIconString") != (scene == null && window->NameString == "SelectIconString" ? window : null) ||
+            !ReadDutyMenu(window, scene, out var fresh) || fresh.Hash != before.Hash ||
+            !fresh.Labels.AsSpan().SequenceEqual(before.Labels) || fresh.Disabled != before.Disabled) return false;
+        return visit != null ? visit.Matches(binding) && OwnDutyWindow(visit, evidence) :
+            ResolveUnlock(binding.Player, binding.Area, out var owner, out _) && owner == binding;
     }
 
     private bool ConfirmUnlock(long now, Binding binding)
@@ -123,27 +146,85 @@ internal sealed unsafe partial class QuestInteraction
         return true;
     }
 
-    // Called only while the quest executor, acceptance watcher and transport
-    // are idle. Never open the first conversation or touch duty registration.
-    internal bool PollUnlock(ulong player, uint area, long now, bool allowRepeat)
+    internal bool AwaitingDuty => duties.Pending != default;
+    internal bool MoreDuties => duties.More;
+    internal void ReleaseDutyMovie() => duties.EndStory();
+
+    internal void ObserveDutyReceipt(DutyVisit? visit)
     {
-        if (duties.Active && (duties.Owner.Player != player || duties.Owner.Area != area || duties.Expired(now)))
-        { duties.Reset(); return false; }
-        if (duties.Pending is { Instance: > 0 } pending && duties.Observe(pending.Instance, Unlocked(pending.Instance), now))
+        if (visit != null && !visit.Matches(duties.Owner)) return;
+        if (duties.Pending is not { Instance: > 0 } pending ||
+            !duties.Observe(pending.Instance, Unlocked(pending.Instance), Environment.TickCount64)) return;
+        visit?.Confirm(pending.Instance);
+        if (Diagnostics?.Invoke() == true)
+            log.Information("[WAYFINDER] 游戏已确认副本解锁，副本 {Duty}，实例 {Instance}。", pending.Finder, pending.Instance);
+    }
+
+    internal DutyUnlockRun.Movie DutyMovie(DutyVisit visit)
+    {
+        var story = duties.Story;
+        return visit.StoryActive && visit.Matches(story.Owner) && story.Owner == duties.Owner &&
+            visit.Offer.Choices.Any(item => item.Instance == story.Instance) && InEvent &&
+            OwnDutyWindow(visit, true) ? story : default;
+    }
+
+    internal bool RequestDuty(DutyVisit visit, Objective issuer)
+    {
+        var entry = visit.Offer.Item;
+        if (Active || InEvent || OpenDialogue || UnsafeScene() || Blocker() != null ||
+            ReadInput() != InputState.Clear || issuer.ObjectId != visit.Binding.Actor ||
+            issuer.DataId != entry.Issuer || issuer.Territory != entry.Territory ||
+            objects.SearchById(issuer.ObjectId) is not { } actor || actor.BaseId != entry.Issuer ||
+            !Handlers(actor).Contains(entry.DutyEventId) || !visit.Offer.Choices.Any(c => Unlocked(c.Instance) == false) ||
+            !QuestCatalog.DutyAvailableHere(entry, entry.Territory) ||
+            !ResolveTarget(issuer, out var native, out _)) return false;
+        var target = TargetSystem.Instance();
+        if (target == null || TargetSystem.MemberFunctionPointers.InteractWithObject == null) return false;
+        duties.Reset();
+        Free.Reset();
+        LoadDutyScript(visit);
+        visit.InitialTarget = Targets?.Target?.GameObjectId ?? 0;
+        target->InteractWithObject(native, false);
+        return true;
+    }
+
+    // A manual conversation may discover its owner from the live event.
+    // A sweep must keep the exact event and actor selected at its marker.
+    internal bool PollUnlock(ulong player, uint area, long now, bool allowRepeat, DutyVisit? visit = null,
+        bool choose = false, int preference = 0)
+    {
+        if (duties.Active && (duties.Owner.Player != player || duties.Owner.Area != area ||
+            visit != null && !visit.Matches(duties.Owner)))
         {
-            if (Diagnostics?.Invoke() == true)
-                log.Information("[WAYFINDER] 游戏已确认副本解锁，副本 {Duty}，实例 {Instance}。", pending.Finder, pending.Instance);
+            if (visit != null) visit.Uncertain = true;
+            duties.Reset();
+            return false;
         }
-        if (!InEvent)
+        ObserveDutyReceipt(visit);
+        // A long cutscene may have straddled the deadline. Read the actual
+        // unlock first. Do not discard a confirmed receipt during its dialogue.
+        var occupied = InEvent || visit != null && RecoveryWindow;
+        if (duties.Expired(now, occupied))
         {
+            if (visit != null) visit.Uncertain = duties.Pending != default;
+            duties.Reset();
+            return false;
+        }
+        if (!occupied)
+        {
+            if (now - duties.Story.At > 3500) duties.EndStory();
             duties.Pause();
             if (!duties.Active) return false;
             var owner = duties.Owner;
+            if (visit != null && duties.Pending != default) return true;
             if (!allowRepeat || gui.GameUiHidden || RecoveryWindow || Targets?.Target is { } target &&
-                target.GameObjectId != owner.Actor || ReadInput() != InputState.Clear)
+                target.GameObjectId != owner.Actor && target.GameObjectId != visit?.InitialTarget ||
+                ReadInput() != InputState.Clear)
             { duties.Reset(); return false; }
             if (duties.Reopen(false, now))
             {
+                if (visit != null && !QuestCatalog.DutyAvailableHere(visit.Offer.Item, (ushort)area))
+                { duties.Reset(); return false; }
                 var npc = objects.SearchById(owner.Actor);
                 var system = TargetSystem.Instance();
                 var kind = npc?.ObjectKind == ObjectKind.EventObj ? GoalKind.Interact : GoalKind.Talk;
@@ -151,6 +232,12 @@ internal sealed unsafe partial class QuestInteraction
                     !ResolveTarget(new(owner.Base, owner.Actor, "", (ushort)area, npc.Position, kind, 100, "解锁续项"),
                         out var live, out _) || system == null || TargetSystem.MemberFunctionPointers.InteractWithObject == null)
                 { duties.Reset(); return false; }
+                if (visit != null)
+                {
+                    Free.Reset();
+                    visit.InitialTarget = Targets?.Target?.GameObjectId ?? 0;
+                    visit.StartConversation(now);
+                }
                 system->InteractWithObject(live, false);
                 if (Diagnostics?.Invoke() == true)
                     log.Information("[WAYFINDER] 本次菜单还有可解锁项目，重新与原对象交互，事件 {Event}。", owner.Event);
@@ -161,35 +248,115 @@ internal sealed unsafe partial class QuestInteraction
         duties.Reopen(true, now);
         var icon = Find("SelectIconString");
         var text = Find("SelectString");
-        var window = icon != null ? icon : text;
+        var scene = Find("CutSceneSelectString");
+        var window = scene != null ? scene : icon != null ? icon : text;
         var blocker = AcceptanceBlocker();
-        if (Find("CutSceneSelectString") != null || icon != null && text != null ||
+        if (scene != null && (visit == null || icon != null || text != null) || icon != null && text != null ||
             blocker != null && (blocker != "SelectYesno" || duties.Pending == default) ||
-            window == null && blocker == null || ReadInput() != InputState.Clear)
+            window == null && blocker == null || gui.GameUiHidden || ReadInput() != InputState.Clear)
         { duties.Pause(); return false; }
-        if (!ResolveUnlock(player, area, out var binding, out var options))
+        Binding binding;
+        DutyOption[] options;
+        if (visit != null)
+        {
+            binding = visit.Binding;
+            options = visit.Offer.Choices;
+            if (binding.Area != area || binding.Player != player) return false;
+        }
+        else if (!ResolveUnlock(player, area, out binding, out options))
         { duties.Pause(); return false; }
         if (duties.Active && binding != duties.Owner) duties.Reset();
-        if (blocker == "SelectYesno") return ConfirmUnlock(now, binding);
-        if (!ReadyDialogue(window) || !ReadDutyMenu(icon, text, out var labels, out var disabled, out var hash))
-        { duties.Pause(); return false; }
-        if (!options.Any(o => labels.Contains(o.Label)))
-        { duties.Pause(); return false; } // e.g. an actual story question after the selection
+        if (blocker == "SelectYesno")
+            return (visit == null || OwnDutyWindow(visit, duties.Owner == binding)) && ConfirmUnlock(now, binding);
+
+        if (!ReadDutyMenu(window, scene, out var current))
+        {
+            if (visit != null) DutyObservation(visit, "等待菜单文字和可用状态");
+            duties.Pause();
+            return false;
+        }
+        var (labels, disabled, heading, hash) = current;
+        var candidates = options.Count(o => labels.Contains(o.Label));
+        var title = visit != null && Data?.GetExcelSheet<CustomTalk>().GetRowOrDefault(binding.Event) is { } source
+            ? Normalize(source.SubOption.ToString()) : "";
+        var submenu = scene == null ? DutyVisit.Submenu(labels, disabled, title) : -1;
+        var scripted = visit?.Script?.Heading(heading) == true;
+        var evidence = candidates > 0 || submenu >= 0 || scripted && visit!.StoryActive;
+        if (visit != null)
+        {
+            visit.SawMenu = true;
+            visit.PauseReading();
+            if (!OwnDutyWindow(visit, evidence) || scene != null && !scripted)
+            {
+                DutyObservation(visit, "菜单未能绑定本次解锁对象或剧本");
+                duties.Pause();
+                return false;
+            }
+            visit.Entered = true;
+            visit.SawCandidates |= candidates > 0;
+        }
+
+        if (candidates == 0)
+        {
+            if (visit == null) { duties.Pause(); return false; }
+            // Only an already selected unlock may lead to a story question.
+            // Unrelated lists, even a single option, never use FreeChoice.
+            var reply = visit.StoryActive && choose && scripted ?
+                visit.Script!.Reply(heading, labels, disabled, preference) : -1;
+            var sub = !visit.SubmenuSent && duties.Pending == default && submenu >= 0;
+            var rowIndex = reply >= 0 ? reply : sub ? submenu : -1;
+            if (rowIndex < 0 || visit.Replies.Contains(hash))
+            {
+                if (!visit.Replies.Contains(hash))
+                    DutyObservation(visit, $"菜单 {labels.Length} 项，无匹配的可选副本或剧情答复，保留手动选择");
+                duties.Pause();
+                return false;
+            }
+            if (!duties.Stable(binding, 0, hash, now)) return true;
+            if (!SameDutyMenu(window, scene, current, binding, visit, evidence)) { duties.Pause(); return true; }
+            duties.Pause();
+            if (SubmitMenu(window, scene, rowIndex))
+            {
+                visit.Replies.Add(hash);
+                if (reply < 0) visit.SubmenuSent = true;
+                DutyObservation(visit, reply < 0 ? "已进入副本解锁子菜单" : $"已核实剧情问题并选择第 {rowIndex + 1} 项");
+            }
+            return true;
+        }
         if (duties.Pending != default) return true;
-        bool? State(uint id) => duties.Sent(id) ? true : Unlocked(id);
+        bool? State(uint id) => duties.Sent(id) || visit != null && !visit.Allows(id) ? true : Unlocked(id);
         var row = DutyUnlockCatalog.Pick(options, labels, disabled, State, out var choice);
-        if (row < 0) { duties.Pause(); return true; }
+        if (row < 0)
+        {
+            duties.Pause();
+            if (visit != null && !visit.ExitSent)
+            {
+                DutyObservation(visit, $"菜单 {labels.Length} 项，匹配 {candidates} 项，暂无可用项，禁用位 {disabled:X}");
+                if (visit.EmptySince == 0) visit.EmptySince = now;
+                if (scene == null && now - visit.EmptySince >= 1500 &&
+                    SameDutyMenu(window, scene, current, binding, visit, evidence))
+                    visit.ExitSent = BackOfferList();
+            }
+            return true;
+        }
+        if (visit != null)
+        {
+            visit.EmptySince = 0;
+            DutyObservation(visit, $"菜单 {labels.Length} 项，匹配 {candidates} 项，待选副本 {choice.Finder}");
+        }
         if (!duties.Stable(binding, choice.Instance, hash, now)) return true;
         var more = DutyUnlockCatalog.Pick(options, labels, disabled | (1u << row), State, out _) >= 0;
-        if (!InEvent || ReadInput() != InputState.Clear || AcceptanceBlocker() != null ||
-            Find("SelectString") != text || Find("SelectIconString") != icon || !ReadyDialogue(window) ||
-            !ResolveUnlock(player, area, out var still, out _) || still != binding ||
-            !ReadDutyMenu(icon, text, out var fresh, out var mask, out var check) || hash != check ||
-            DutyUnlockCatalog.Pick(options, fresh, mask, State, out var next) != row || next != choice ||
+        if (!SameDutyMenu(window, scene, current, binding, visit, evidence) ||
+            DutyUnlockCatalog.Pick(options, labels, disabled, State, out var next) != row || next != choice ||
             !duties.Begin(binding, choice, more, now))
         { duties.Pause(); return true; }
         Free.Pause();
-        if (!SubmitMenu(window, null, row)) { duties.Reset(); return true; }
+        if (!SubmitMenu(window, scene, row)) { duties.Reset(); return true; }
+        if (visit != null)
+        {
+            duties.Submitted();
+            visit.StoryActive = true;
+        }
         if (Diagnostics?.Invoke() == true)
             log.Information("[WAYFINDER] 已请求解锁副本 {Duty}，事件 {Event}，菜单第 {Index} 项，等待游戏确认。",
                 choice.Finder, binding.Event, row + 1);

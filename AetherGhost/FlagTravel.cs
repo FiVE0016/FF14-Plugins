@@ -9,6 +9,8 @@ using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 
 namespace LocalToolkit;
 
+internal enum FlagMode { Auto, Fly, Dive }
+
 internal sealed partial class NavigationManager
 {
     internal FlagTravel? Flag { get; set; }
@@ -41,9 +43,14 @@ internal sealed partial class FlagTravel : IDisposable
     private readonly PathfinderTravel pathfinder;
     private long retryPathfinder;
     private bool sparrowFailed;
+    private int failedTickets;
     private Ride? flagRide;
+    private FlagMode mode;
     private VisitInputStamp visitInputs;
     private NativeTeleportReceipt nativeTeleport;
+    // Retain the accepted request across deferred retries, even if the
+    // subsequent walk fails or the party changes after landing.
+    private bool TeleportIssued => nativeTeleport.Origin != 0;
     private readonly Wayfinder.AetheryteTravel crystals;
     private Wayfinder.AetheryteQuote? transfer;
     private ulong character;
@@ -56,14 +63,13 @@ internal sealed partial class FlagTravel : IDisposable
     private DepartureSweep? departure;
     private bool reached;
     private uint landing;
-    private bool mayTeleport, rerouting;
     internal bool Busy { get; private set; }
     internal bool Registered { get; }
     internal string Status { get; private set; } = "插旗后点击前往，再次点击停止。手动移动只会暂时让出控制。";
 
     internal FlagTravel(IDalamudPluginInterface pi, NavigationManager navigation, IFramework framework,
         IClientState client, IPlayerState player, IObjectTable objects, ICondition flags, IChatGui chat,
-        ICommandManager commands, IPluginLog log, ToolboxPreferences prefs, IDataManager data, IGameGui gui, IPartyList party)
+        ICommandManager commands, IPluginLog log, ToolboxPreferences prefs, IDataManager data, IGameGui gui)
     {
         this.pi = pi;
         pathfinder = new(pi);
@@ -78,7 +84,9 @@ internal sealed partial class FlagTravel : IDisposable
         this.log = log;
         this.prefs = prefs;
         this.data = data;
-        crystals = new(data, objects, client, flags, gui, party);
+        this.gui = gui;
+        housing = new(gui, objects, player, client, flags, data);
+        crystals = new(data, objects, client, flags, gui);
         path = pi.GetIpcSubscriber<uint, Vector3, float, bool, Dictionary<string, object>, Task>("MappingTheRealm.PathToArea");
         mine = pi.GetIpcSubscriber<bool>("MappingTheRealm.IsPathingForCaller");
         stop = pi.GetIpcSubscriber<Task>("MappingTheRealm.StopAsync");
@@ -88,7 +96,7 @@ internal sealed partial class FlagTravel : IDisposable
         Registered = commands.AddHandler(Command, new CommandInfo(Handle)
         {
             AllowedInMacros = true,
-            HelpMessage = "切换旗标导航。再次使用可停止，等待恢复时也有效。/agflag stop 只停止，不会启动。"
+            HelpMessage = "切换旗标导航，潜水中仅前往同区旗标。可飞时自动起飞。再次使用可停止，/agflag stop 只停止。"
         });
         framework.Update += Tick;
         var config = prefs.Current;
@@ -103,8 +111,9 @@ internal sealed partial class FlagTravel : IDisposable
         if (disposed) return;
         var text = args.Trim();
         if (text.Length == 0) Toggle();
+        else if (text.Equals("fly", StringComparison.OrdinalIgnoreCase)) ToggleFlag(false, fly: true);
         else if (text.Equals("stop", StringComparison.OrdinalIgnoreCase)) Stop();
-        else chat.Print("[AETHER GHOST] /agflag 切换旗标导航，/agflag stop 只停止。");
+        else chat.Print("[AETHER GHOST] /agflag 切换旗标导航，可飞时自动起飞，/agflag stop 只停止。");
     }
 
 #if JOURNAL
@@ -163,23 +172,30 @@ internal sealed partial class FlagTravel : IDisposable
 #if JOURNAL
         if (journalStarted) JourneyJournal.Note("收到旗标停止指令", source: panel ? "玩家输入" : "来源未明");
 #endif
-        bool sent = pathfinder.Active || recovery.Landing != 0 || transfer != null || sparrow?.Transferring == true;
+        bool sent = connection?.Sent == true || pathfinder.Active || recovery.Landing != 0 || transfer != null || sparrow?.Transferring == true;
         recovery.Clear();
         End(sent ? "已停止前往旗标。已提交的传送仍可能完成，落地后不会续行。" : "已停止前往旗标。");
     }
 
     internal void Toggle() => ToggleFlag(false);
 
-    private void ToggleFlag(bool panel)
+    private void ToggleFlag(bool panel, bool fly = false)
     {
         if (disposed) return;
         // The trip owns both the active ticket and its deferred retries.
         if (Busy) { StopFlag(panel); return; }
         if (saveIssue != null) { chat.Print($"[机灵] {saveIssue}"); return; }
+        // Keep the requested mode through manual pauses. Surfacing or dismounting
+        // must not turn a local route into an automatic transfer.
+        mode = fly ? FlagMode.Fly : flags[ConditionFlag.Diving] ? FlagMode.Dive : FlagMode.Auto;
         Busy = true;
         reached = false;
         retryPathfinder = 0;
+        failedTickets = 0;
         sparrowFailed = false;
+        nativeTeleport = default;
+        networkTried = false;
+        destinationMap = 0;
         landing = territory = map = 0;
         character = player.ContentId;
         world = player.CurrentWorld.RowId;
@@ -191,6 +207,15 @@ internal sealed partial class FlagTravel : IDisposable
 #endif
         departure = new(Environment.TickCount64);
         deadline = Environment.TickCount64 + 30_000;
+    }
+
+    internal static string? ModeIssue(FlagMode mode, bool sameMap, bool diving, bool mounted, bool flight)
+    {
+        if (mode == FlagMode.Auto) return diving ? "已进入潜水，请重新选择旗标路线。" : null;
+        if (!sameMap) return "飞行和潜水仅支持当前区域、当前地图层的旗标。";
+        if (mode == FlagMode.Dive) return diving ? null : "已离开潜水状态，停止潜水路线。";
+        if (!flight) return "请先在旗标设置中开启「SPARROW 允许飞行」。";
+        return mounted && !diving ? null : "请先在可飞行区域骑上坐骑，再飞往同区旗标。";
     }
 
     internal static bool Valid(uint territory, uint map, float x, float z) =>
@@ -253,7 +278,7 @@ internal sealed partial class FlagTravel : IDisposable
 
     private void Update(long now)
     {
-        if (stopping != null && !rerouting)
+        if (stopping != null)
         {
             if (stopping.IsCompleted && route is { IsCompleted: true })
                 Finish(stopping.IsCompletedSuccessfully ? "已停止前往旗标。" : "行程已结束，停止请求未能确认。");
@@ -272,17 +297,30 @@ internal sealed partial class FlagTravel : IDisposable
         var local = objects.LocalPlayer;
         var loading = flags[ConditionFlag.BetweenAreas] || flags[ConditionFlag.BetweenAreas51] ||
             client.TerritoryType == 0 || local == null;
+        if (mode != FlagMode.Auto && (loading || map != 0 && !OriginalFlag()))
+        { EndRoute("区域或旗标已变化，已停止同区路线。"); return; }
         // 探路者驱动方向和跳跃。其行程内只认停止入口和归属回执，不能把合成输入当作手动打断。
-        if (!pathfinder.Active && QuickWorldVisit.Manual(loading) is { } reason) { End($"已让出操作，{reason}。"); return; }
-        if (sparrow != null && prefs.ManualActions is { } input && input.VisitInputs != visitInputs)
+        var confirming = connection is { Opened: true, Sent: false };
+        if (!pathfinder.Active && QuickWorldVisit.Manual(loading, confirming) is { } reason)
         {
-            var decision = nativeTeleport.Review(input.VisitInputs, now, client.TerritoryType, sparrow.Transferring);
+            if (confirming) cancel = true;
+            End($"已让出操作，{reason}。");
+            return;
+        }
+        if ((sparrow != null || transfer != null || connection != null) && prefs.ManualActions is { } input && input.VisitInputs != visitInputs)
+        {
+            var decision = nativeTeleport.Review(input.VisitInputs, now, client.TerritoryType,
+                sparrow?.Transferring == true || transfer != null);
 #if JOURNAL
             JourneyJournal.Note("旗标传送输入复核", $"{decision} · 最近动作类型 {input.VisitInputs.LastKind} #{input.VisitInputs.LastId}",
                 source: decision == TransferInput.Own ? "LocalToolkit" : "来源未明");
 #endif
             if (decision == TransferInput.Interrupt)
-            { End("检测到新的手动操作，已停止前往旗标。"); return; }
+            {
+                if (confirming) cancel = true;
+                End("检测到新的手动操作，已停止前往旗标。");
+                return;
+            }
             if (decision == TransferInput.Observe)
                 Status = "传送回报延迟或重复，等待核实原定落点。";
             visitInputs = input.VisitInputs;
@@ -290,24 +328,11 @@ internal sealed partial class FlagTravel : IDisposable
         if (flags[ConditionFlag.LoggingOut] || !loading && !client.IsLoggedIn ||
             (route != null || ground != null || transfer != null || sparrow != null || pathfinder.Active) && player.ContentId != 0 && player.ContentId != character)
         { End("角色状态已变化。"); return; }
-        if (mayTeleport && route is { IsCompleted: false } && crystals.InParty)
-        {
-            if (!SameProvider() || !mine.InvokeFunc()) { Finish("行程归属已变化，未重新规划。"); return; }
-            mayTeleport = false;
-            rerouting = true;
-            stopping = stop.InvokeFunc();
-            Observe(stopping);
-            deadline = now + 30_000;
-            Status = "已组队，正在撤销原路线，随后改用个人交通。";
-#if JOURNAL
-            JourneyJournal.Note("组队后改用个人交通", "已请求撤销 MTR 旗标路线");
-#endif
-            return;
-        }
         if (now < next) return;
         next = now + 200;
         if (loading || local == null || player.ContentId == 0 || player.CurrentWorld.RowId == 0)
         {
+            if (connection is { Sent: true }) { Status = "等待旗标中转完成。"; return; }
             if (!pathfinder.Active && route == null && transfer == null && sparrow is not { Moving: true } and not { Transferring: true })
                 End("请等待登录或换区完成。");
             else Status = "正在换区，等待原行程继续。";
@@ -319,18 +344,39 @@ internal sealed partial class FlagTravel : IDisposable
             flags[ConditionFlag.BoundByDuty] || flags[ConditionFlag.BoundByDuty56] || flags[ConditionFlag.BoundByDuty95] ||
             flags[ConditionFlag.Crafting] || flags[ConditionFlag.Gathering] || flags[ConditionFlag.TradeOpen] && departure == null)
         { End("处于战斗、副本或其他受限状态。"); return; }
+        // During a loading screen the marker can be temporarily unavailable. Recheck
+        // once the player and world have settled, before touching any departure UI.
+        if (map != 0 && !OriginalFlag())
+        { cancel = true; End("原旗标已变更，已停止前往。"); return; }
+        if (connection is { } relay)
+        {
+            PollConnection(relay, local.Position, now);
+            return;
+        }
+        if (dismount != null)
+        {
+            if (!OriginalFlag() || CurrentMap() != TargetMap ||
+                !Arrived(territory, client.TerritoryType, target, local.Position))
+            { End("已离开旗标，不执行下马。"); return; }
+            var state = dismount.Dismount(now);
+            if (state == Wayfinder.TravelState.Waiting && now < dismountUntil)
+            { Status = dismount.Status; return; }
+            reached = true;
+            End(state == Wayfinder.TravelState.Arrived ? "已抵达旗标并下马。" : "已抵达旗标，未确认下马。");
+            return;
+        }
         if (pathfinder.Active)
         {
             if (!OriginalFlag()) { End("旗标已变化。"); return; }
-            if (crystals.InParty || prefs.Current.FlagFare == FlagRoute.FreeOnly)
+            if (prefs.Current.FlagFare == FlagRoute.FreeOnly)
             {
-                End("组队或费用设置变化，等待核对落点。");
+                End("费用设置变化，等待核对落点。");
                 return;
             }
             var result = pathfinder.Poll();
             if (result == PathfinderResult.Running) return;
             if (result == PathfinderResult.Interrupted) { End("其他导航接管，等待重新核对。"); return; }
-            if (map == CurrentMap() && Arrived(territory, client.TerritoryType, target, local.Position))
+            if (TargetMap == CurrentMap() && Arrived(territory, client.TerritoryType, target, local.Position))
             { Arrive(); return; }
             // A late transfer may still have been accepted. Recheck after zoning,
             // casting and the UI have settled, never inside the Finished callback.
@@ -352,35 +398,34 @@ internal sealed partial class FlagTravel : IDisposable
 #endif
             departure = null;
         }
-        if (rerouting)
-        {
-            if (stopping is not { IsCompleted: true } || route is not { IsCompleted: true }) return;
-            if (!stopping.IsCompletedSuccessfully || !SameProvider() || !OriginalFlag())
-            { Finish("停止结果、导航插件或原旗标已变化，未重新规划。"); return; }
-            if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
-            route = stopping = null;
-            provider = null;
-            submittedEndpoint = null;
-            rerouting = false;
-#if JOURNAL
-            JourneyJournal.Note("MTR 旗标路线已撤销", "按个人交通重新规划");
-#endif
-            Launch(local.Position);
-            return;
-        }
         if (sparrow != null)
         {
-            if (!OriginalFlag() || client.TerritoryType == territory && CurrentMap() != map ||
-                flags[ConditionFlag.Diving] || flags[ConditionFlag.RidingPillion] || flags[ConditionFlag.OperatingSiegeMachine] ||
+            if (ModeIssue(mode, client.TerritoryType == territory && CurrentMap() == TargetMap, flags[ConditionFlag.Diving],
+                flags[ConditionFlag.Mounted], prefs.Current.FlagFlight) is { } issue)
+            { EndRoute(issue); return; }
+            if (!OriginalFlag() || client.TerritoryType == territory && CurrentMap() != TargetMap ||
+                flags[ConditionFlag.RidingPillion] || flags[ConditionFlag.OperatingSiegeMachine] ||
                 flags[ConditionFlag.WatchingCutscene] || flags[ConditionFlag.WatchingCutscene78] ||
                 flags[ConditionFlag.OccupiedInQuestEvent] || flags[ConditionFlag.OccupiedInEvent])
-            { End("旗标、地图层级或角色状态已变化。"); return; }
+            { EndRoute("旗标、地图层级或角色状态已变化。"); return; }
+            // A cross-zone path may already be driving its last walking leg. Release
+            // only our own ticket, then select the local network or flight on the new map.
+            if (mode == FlagMode.Auto && sparrow.EnteredDestination(client.TerritoryType) &&
+                !flags[ConditionFlag.Casting] && !flags[ConditionFlag.Occupied] && !crystals.ConfirmPending)
+            {
+                sparrow.Release();
+                sparrow = null;
+                flagRide = null;
+                ContinueFlag("已到达目标区域，重新核对本区路线。");
+                return;
+            }
             var result = sparrow.Poll(now, client.TerritoryType, flags[ConditionFlag.Casting] ||
                 flags[ConditionFlag.Casting87] || flags[ConditionFlag.Occupied], prefs.Current.FlagFare,
                 flags[ConditionFlag.Swimming], flagRide);
             Status = sparrow.Status;
             if (result == SparrowTravel.Result.Unavailable)
             {
+                if (mode != FlagMode.Auto) { EndRoute(Status); return; }
                 sparrow = null;
                 sparrowFailed = true;
 #if JOURNAL
@@ -397,16 +442,22 @@ internal sealed partial class FlagTravel : IDisposable
             }
             if (result == SparrowTravel.Result.Stopped)
             {
+                if (flags[ConditionFlag.InFlight] || flagRide?.Flying == true)
+                {
+                    cancel = true;
+                    End("未核实安全落点，已停止导航，请手动着陆。");
+                    return;
+                }
                 sparrowFailed = sparrow.RouteFailed;
-                End(Status);
+                EndRoute(Status);
             }
             else if (result == SparrowTravel.Result.Arrived)
             {
-                if (CurrentMap() == map && Arrived(territory, client.TerritoryType, target, local.Position)) Arrive();
+                if (CurrentMap() == TargetMap && Arrived(territory, client.TerritoryType, target, local.Position)) Arrive();
                 else
                 {
                     sparrowFailed = true;
-                    End("未在旗标范围或目标图层内。");
+                    EndRoute("未在旗标范围或目标图层内。");
                 }
             }
             return;
@@ -414,7 +465,7 @@ internal sealed partial class FlagTravel : IDisposable
         if (transfer is { } waiting)
         {
             if (client.TerritoryType == waiting.Origin) return;
-            if (client.TerritoryType != territory || CurrentMap() != map || !OriginalFlag())
+            if (client.TerritoryType != territory || CurrentMap() != TargetMap || !OriginalFlag())
             { End("换区后旗标或地图层级已变化，未继续。"); return; }
             if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
 #if JOURNAL
@@ -426,7 +477,7 @@ internal sealed partial class FlagTravel : IDisposable
         }
         if (ground != null)
         {
-            if (territory != client.TerritoryType || map != CurrentMap() ||
+            if (territory != client.TerritoryType || TargetMap != CurrentMap() ||
                 flags[ConditionFlag.InFlight] || flags[ConditionFlag.Diving] || flags[ConditionFlag.Casting] || flags[ConditionFlag.OccupiedInEvent] ||
                 flags[ConditionFlag.WatchingCutscene] || !OriginalFlag())
             { End("旗标、区域或角色状态已变化。"); return; }
@@ -476,7 +527,7 @@ internal sealed partial class FlagTravel : IDisposable
         var pos = local.Position;
         log.Information("[前往旗标] 路线完成，实际区域 {Territory}，平面距离 {Distance:F1} 米。",
             client.TerritoryType, Vector2.Distance(target, new(pos.X, pos.Z)));
-        if (Arrived(territory, client.TerritoryType, target, pos) && CurrentMap() == map) Arrive();
+        if (Arrived(territory, client.TerritoryType, target, pos) && CurrentMap() == TargetMap) Arrive();
         else End("未抵达旗标范围或目标图层。");
     }
 
@@ -521,19 +572,23 @@ internal sealed partial class FlagTravel : IDisposable
             flags[ConditionFlag.RidingPillion] || flags[ConditionFlag.OperatingSiegeMachine])
         { End("请先结束当前读条、过场或交互。"); return; }
         var agent = AgentMap.Instance();
-        if (agent == null || agent->FlagMarkerCount == 0) { End("请先在地图上插旗。"); return; }
+        if (agent == null || agent->FlagMarkerCount == 0) { EndRoute("请先在地图上插旗。"); return; }
         var pin = agent->FlagMapMarkers[0];
-        if (!Valid(pin.TerritoryId, pin.MapId, pin.XFloat, pin.YFloat)) { End("旗标无效，请重新插旗。"); return; }
+        if (!Valid(pin.TerritoryId, pin.MapId, pin.XFloat, pin.YFloat)) { EndRoute("旗标无效，请重新插旗。"); return; }
         territory = pin.TerritoryId;
         map = pin.MapId;
+        target = new(pin.XFloat, pin.YFloat);
         var sameZone = territory == client.TerritoryType;
+        var sameMap = sameZone && TargetMap == CurrentMap();
+        var mounted = flags[ConditionFlag.Mounted];
+        if (ModeIssue(mode, sameMap, flags[ConditionFlag.Diving], mounted, prefs.Current.FlagFlight) is { } issue)
+        { EndRoute(issue); return; }
         if (data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(territory) is not { } zone)
-        { End("无法核对旗标所在区域，请重新插旗。"); return; }
+        { EndRoute("无法核对旗标所在区域，请重新插旗。"); return; }
         if (FlagRoute.NeedsWard(sameZone, zone.TerritoryIntendedUse.RowId))
         { End("住宅区旗标没有小区编号，请先进入目标小区。"); return; }
-        // The flag stores world X/Z. Resolve terrain height only in the destination zone.
-        target = new(pin.XFloat, pin.YFloat);
-        if (map == CurrentMap() && Arrived(territory, client.TerritoryType, target, position))
+        // Direct tickets resolve altitude or water depth even at the same X/Z.
+        if (mode == FlagMode.Auto && sameMap && !flags[ConditionFlag.InFlight] && Arrived(territory, client.TerritoryType, target, position))
         { Arrive(); return; }
         var snapshot = navigation.Poll(true);
         if (snapshot.Yield) { End("其他导航正在工作或状态不明，未接管。"); return; }
@@ -546,24 +601,35 @@ internal sealed partial class FlagTravel : IDisposable
         JourneyJournal.Note("旗标已核实", sameZone ? $"本区水平距离 {distance:F0} 米" : "跨区");
 #endif
         var now = Environment.TickCount64;
-        // The public API cannot enforce a per-call zero fare or a no-party-teleport rule.
-        var allowPathfinder = now >= retryPathfinder && prefs.Current.FlagFare != FlagRoute.FreeOnly && !crystals.InParty;
+        if (!groundChecked && !sparrowFailed && navigation.SparrowProvider != null &&
+            TryConnection(position, zone.TerritoryIntendedUse.RowId == 13, zone.Map.RowId == map, now)) return;
+        if (sameZone && !sameMap && zone.TerritoryIntendedUse.RowId == 13)
+        { cancel = true; End("无法核实前往目标分区的小水晶，未尝试直接穿越分区。"); return; }
+        // Pathfinder cannot enforce a per-trip fare or a walk-only continuation.
+        var allowPathfinder = mode == FlagMode.Auto && !TeleportIssued && now >= retryPathfinder &&
+            prefs.Current.FlagFare != FlagRoute.FreeOnly;
         // Offer one fallback after a failed ticket. A busy engine is handled by
         // the snapshot above, before consuming this attempt.
-        var fallback = sparrowFailed && allowPathfinder && pathfinder.Ready;
+        var fallback = sparrowFailed;
         sparrowFailed = false;
+        if (fallback && ++failedTickets > 2)
+        { cancel = true; End("连续未能完成旗标路线，已停止重试。"); return; }
         var surface = !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving];
-        var mounted = flags[ConditionFlag.Mounted];
-        if (!groundChecked && !fallback && !flags[ConditionFlag.Diving] &&
-            (sameZone ? map == CurrentMap() : surface && zone.Map.RowId == map) &&
+        if (!groundChecked && !fallback && (sameMap || !sameZone && surface && zone.Map.RowId == map) &&
             navigation.Travel.Plan(crystals, client.TerritoryType, territory, FlagRoute.Center(target),
-                FlagRoute.Radius, prefs.Current.FlagFare, "旗标", flag: true, canTeleport: !mounted) is { } plan)
+                FlagRoute.Radius, prefs.Current.FlagFare, "旗标", flag: true,
+                canTeleport: mode == FlagMode.Auto && !mounted && !TeleportIssued, mode: mode) is { } plan)
         {
             sparrow = plan;
 #if JOURNAL
-            JourneyJournal.Note("旗标选路", sameZone ? "SPARROW 同区" : "SPARROW 跨区");
+            JourneyJournal.Note("旗标选路", mode switch
+            {
+                FlagMode.Dive => "SPARROW 同区潜水",
+                FlagMode.Fly => "SPARROW 同区飞行",
+                _ => sameZone ? "SPARROW 同区" : "SPARROW 跨区",
+            });
 #endif
-            flagRide = new(this);
+            flagRide = mode == FlagMode.Dive ? null : new(this);
             visitInputs = prefs.ManualActions?.VisitInputs ?? default;
             character = player.ContentId;
             world = player.CurrentWorld.RowId;
@@ -571,6 +637,8 @@ internal sealed partial class FlagTravel : IDisposable
             Status = plan.Status;
             return;
         }
+        if (mode != FlagMode.Auto)
+        { EndRoute("SPARROW 同区路线不可用，请检查快雀版本和外部控制设置。"); return; }
         if (!groundChecked && allowPathfinder)
         {
             var result = sameZone && zone.TerritoryIntendedUse.RowId == 13
@@ -597,7 +665,7 @@ internal sealed partial class FlagTravel : IDisposable
             }
         }
         var ride = zone.Mount && compatible && !PreferWalking(realm!, prefs.Current.FlagMount, distance);
-        if (!groundChecked && sameZone && map == CurrentMap() && surface && (!mounted || !compatible) &&
+        if (!groundChecked && sameZone && TargetMap == CurrentMap() && surface && (!mounted || !compatible) &&
             snapshot.LocalTravel(distance, compatible, ride) != NavigationEngine.Realm &&
             (snapshot.CanSubmit(NavigationEngine.Navex) || snapshot.CanSubmit(NavigationEngine.Vnav) ||
              snapshot.WaitForGround(false, false)))
@@ -612,10 +680,9 @@ internal sealed partial class FlagTravel : IDisposable
 #endif
             return;
         }
-        if (!sameZone && realm == null && surface && !mounted && zone.Map.RowId == map &&
+        if (!sameZone && !TeleportIssued && realm == null && surface && !mounted && zone.Map.RowId == map &&
             snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
         {
-            if (crystals.InParty) { End("组队时不发起大水晶传送，当前未找到可用的跨区步行出口。"); return; }
             fare = prefs.Current.FlagFare;
             var direct = FlagRoute.Direct(crystals.Read(), territory, target, fare);
             if (direct == null) { End("没有符合费用设置的直达大水晶或可用的跨区步行路线。"); return; }
@@ -624,9 +691,11 @@ internal sealed partial class FlagTravel : IDisposable
 #if JOURNAL
             JourneyJournal.Note("请求旗标直达水晶", $"报价 {direct.Cost} 金币");
 #endif
+            visitInputs = prefs.ManualActions?.VisitInputs ?? default;
             if (!crystals.TryTeleport(direct, fare == FlagRoute.FreeOnly ? 0 : direct.Cost, out var reason))
             { End(reason); return; }
             transfer = direct;
+            nativeTeleport = new(now, direct.Origin, visitInputs);
 #if JOURNAL
             JourneyJournal.Note("旗标传送已受理", "等待游戏落点");
 #endif
@@ -636,7 +705,7 @@ internal sealed partial class FlagTravel : IDisposable
             return;
         }
         if (realm == null && navigation.SparrowProvider != null)
-        { End("SPARROW 未找到可用路线，请检查旗标地图层级、跨区出口和传送设置。跨区传送前请先下马。"); return; }
+        { if (fallback) cancel = true; End("SPARROW 未找到可用路线，请检查旗标地图层级、跨区出口和传送设置。跨区传送前请先下马。"); return; }
         if (PluginNotice.Missing(pi, PluginNeed.Travel) is { } notice) { End(notice); return; }
         provider = navigation.VisitProvider;
         if (provider == null || pathGate.Handler is not { } endpoint || !FlagRoute.Accepts(provider, endpoint.Method))
@@ -649,7 +718,7 @@ internal sealed partial class FlagTravel : IDisposable
             data.GetExcelSheet<Lumina.Excel.Sheets.Mount>().GetRowOrDefault((uint)preferred) != null);
         var options = FlagRoute.Options(fare, mount, sameZone);
         if (!SameProvider()) { End("前往旗标需要兼容的 MappingTheRealm。"); return; }
-        mayTeleport = FlagRoute.ConfigureTeleport(options, crystals.InParty);
+        var mayTeleport = FlagRoute.ConfigureTeleport(options, TeleportIssued);
         character = player.ContentId;
         world = player.CurrentWorld.RowId;
 #if JOURNAL
@@ -681,8 +750,30 @@ internal sealed partial class FlagTravel : IDisposable
 
     private void Arrive()
     {
+        if (flags[ConditionFlag.InFlight] || flagRide?.Flying == true)
+        { cancel = true; End("未确认安全降落，请手动着陆。"); return; }
+        if (prefs.Current.FlagDismount && flags[ConditionFlag.Mounted] &&
+            !flags[ConditionFlag.InFlight] && !flags[ConditionFlag.Diving] && !flags[ConditionFlag.Swimming])
+        {
+            sparrow?.Release();
+            sparrow = null;
+            ground?.Release();
+            ground = null;
+            dismount = new(flags, objects, client, data);
+            dismountUntil = Environment.TickCount64 + 6000;
+            Status = "已抵达旗标，正在确认下马。";
+            return;
+        }
         reached = true;
         End("已抵达旗标附近。");
+    }
+
+    // A failed direct request must not fall back or keep retrying a refused ticket.
+    // Manual pauses still use End and retain the original travel mode.
+    private void EndRoute(string reason)
+    {
+        if (mode != FlagMode.Auto) cancel = true;
+        End(reason);
     }
 
     private void End(string reason)
@@ -690,6 +781,9 @@ internal sealed partial class FlagTravel : IDisposable
 #if JOURNAL
         TrackDelay(reason);
 #endif
+        if (connection is { Sent: true }) landing = territory;
+        if (connection is { Sent: false }) networkTried = false;
+        ClearConnection();
         pathfinder.Stop();
         if (sparrow is { Transferring: true }) landing = sparrow.PendingTerritory;
         else if (transfer is { } quote) landing = quote.Territory;
@@ -755,10 +849,9 @@ internal sealed partial class FlagTravel : IDisposable
         departure = null;
         cancel = false;
         flagRide = null;
-        mayTeleport = rerouting = false;
         route = stopping = null;
         transfer = null;
-        nativeTeleport = default;
+        if (!Busy) nativeTeleport = default;
         provider = null;
         submittedEndpoint = null;
         next = 0;

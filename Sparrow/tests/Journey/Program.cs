@@ -994,6 +994,73 @@ Run("closed road remains blocked even after wider sampling",() =>
         Check(state(id) == 3 && writes == Drive.Writes,"no invented passage or movement through closed wall");
     }
 });
+Run("flag flight checks take-off and waits for grounded receipt",() =>
+{
+    Reset();
+    var fly = api.Get<Func<Vector2,ulong>>("FlyFlag");
+    var pin = Vector2.UnitX;
+    Check(fly(pin)==0 && !busy(),"reject without mount");
+    flags[ConditionFlag.Mounted] = true;
+    Scene.WetFloor = true;
+    try { Check(fly(pin)==0 && !busy(),"open water has no landing pad"); }
+    finally { Scene.WetFloor = false; }
+    Drive.Stalled = true;
+    var id = fly(pin);
+    Check(id!=0 && state(id)==1,"accept nearby flag");
+    Advance(() => driving(id) || !busy(),100);
+    Check(driving(id) && Drive.LastTarget.Y>0,"nearby flag launches instead of reporting arrival");
+    flags[ConditionFlag.InFlight] = true;
+    Drive.Stalled = false;
+    Advance(() => Drive.LastTarget.Y<0 || !busy(),150);
+    Check(driving(id) && state(id)==1,"descent retains original ticket");
+    me.Position = x;
+    Drive.Stalled = true;
+    frame.Run();
+    Check(state(id)==1,"floor coordinates alone cannot confirm touchdown");
+    flags[ConditionFlag.InFlight] = false;
+    flags[ConditionFlag.Jumping] = true;
+    frame.Run();
+    Check(state(id)==1 && !driving(id),"wait through last airborne frame without another jump");
+    flags[ConditionFlag.Jumping] = false;
+    Advance(() => !busy(),10);
+    Check(state(id)==2 && !driving(id) && flags[ConditionFlag.Mounted],"ground receipt leaves dismount to caller");
+    Reset();
+    flags[ConditionFlag.Mounted] = flags[ConditionFlag.InFlight] = true;
+    me.Position = x + AirTransfer.Hover;
+    id = start(me.Position,.5f,(int)TravelMode.Flight);
+    frame.Run();
+    Check(id!=0 && state(id)==2 && flags[ConditionFlag.InFlight],"ordinary flight retains airborne endpoint");
+});
+Run("flag flight rejects unsafe or interrupted landings",() =>
+{
+    var fly = api.Get<Func<Vector2,ulong>>("FlyFlag");
+    foreach (string scenario in new[] { "manual", "missing floor", "timeout", "swimming", "wrong floor" })
+    {
+        Reset();
+        flags[ConditionFlag.Mounted] = flags[ConditionFlag.InFlight] = true;
+        me.Position = x + AirTransfer.Hover;
+        Drive.Stalled = true;
+        int before = Drive.Writes;
+        var id = fly(Vector2.UnitX);
+        Advance(() => driving(id) || !busy(),10);
+        Check(id!=0 && state(id)==1 && Drive.LastTarget.Y<0 && Drive.Writes>before,"verified descent");
+        if (scenario=="manual") Drive.ManualInput = true;
+        if (scenario=="missing floor") Scene.Floor = -4;
+        if (scenario is "swimming" or "wrong floor")
+        {
+            flags[ConditionFlag.InFlight] = false;
+            flags[ConditionFlag.Swimming] = scenario=="swimming";
+            Scene.Floor = scenario=="wrong floor" ? -4 : 0;
+            me.Position = x with { Y=Scene.Floor };
+        }
+        int writes = Drive.Writes;
+        frame.Run(scenario=="timeout" ? 4000 : 32);
+        Check(state(id)==(scenario=="manual" ? 4 : 3) && !busy() && !driving(id),scenario);
+        Drive.ManualInput = false;
+        frame.Run(1200);
+        Check(Drive.Writes==writes && !busy(),"no repeat movement after "+scenario);
+    }
+});
 Run("checked corner before switching to next segment",() =>
 {
     var map = new Corner();

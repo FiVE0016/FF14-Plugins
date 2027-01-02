@@ -10,6 +10,27 @@ void Check(bool ok, string name)
 }
 if(args is [] or ["--routing"])
 {
+    Check(LocalRequest.Parse("flag") == null &&
+        LocalRequest.Parse("  FLY   Flag ") == null && LocalRequest.Parse("fly\tflag") == null,
+        "old flag commands cannot queue a personal journey");
+    Check(LocalRequest.Parse("preview flag") is { Preview: true, Destination: "flag", Fly: false } &&
+        LocalRequest.Parse("preview target") is { Preview: true, Destination: "target", Fly: false },
+        "flag and target route previews remain available");
+    Check(LocalRequest.Parse("fly target") is { Fly: true, Destination: "target", Preview: false } &&
+        LocalRequest.Parse("target") is { Destination: "target", Preview: false } &&
+        LocalRequest.Parse("go 3 5 7") is { Destination: "go", Parts.Length: 4 } &&
+        LocalRequest.Parse("travel 1185 3 5 7") is { Destination: "travel", Parts.Length: 5 } &&
+        LocalRequest.Parse("preview travel 1185 3 5 7") is { Destination: "travel", Preview: true },
+        "target and coordinate commands still reach their original routes");
+    var pin = new MapPin(1185, new(1.125f, -3.5f));
+    Check(pin.MatchesDive(1185, TravelMode.Dive, pin.Point) && pin.AtHeight(-8) == new Vector3(1.125f, -8, -3.5f),
+        "dive request preserves the live flag XZ and starts projection at player height");
+    Check(!pin.MatchesDive(1185, TravelMode.Flight, pin.Point) &&
+        !pin.MatchesDive(1185, TravelMode.Ground, pin.Point) &&
+        !pin.MatchesDive(1186, TravelMode.Dive, pin.Point) &&
+        !pin.MatchesDive(1185, TravelMode.Dive, pin.Point + Vector2.UnitX) &&
+        !default(MapPin).MatchesDive(0, TravelMode.Dive, default),
+        "dive request refuses a changed flag, another area and non-diving states");
     LandingChecks.Run(Check);
     AirspaceChecks.Run(Check);
     SpatialChecks.Run(Check);

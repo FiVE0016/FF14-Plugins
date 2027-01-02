@@ -84,7 +84,7 @@ internal sealed partial class WindowManagerModule
     {
         var draw = ImGui.GetWindowDrawList();
         var r = f * .51f;
-        var pen = Math.Max(1, f * .073f);
+        var pen = SuiteUi.IconStroke(ImGui.GetFontSize());
         draw.AddCircle(center, r, color, 24, pen);
         draw.AddLine(center - new Vector2(r, 0), center + new Vector2(r, 0), color, pen);
         var top = center - new Vector2(0, r);
@@ -162,15 +162,10 @@ internal sealed partial class WindowManagerModule
         var pos = ImGui.GetCursorScreenPos();
         var size = ImGui.GetContentRegionAvail();
         var draw = ImGui.GetWindowDrawList();
-        var pad = em * .64f;
+        var nav = SuiteUi.Rail(size.Y, em, GroupTitles.Length, RailPages.Length);
+        var (pad, brand, _, section, row, compact) = nav;
         var left = pos.X + pad;
         var right = pos.X + size.X - pad;
-        var compact = size.Y < 32 * em;
-        var brand = Math.Clamp(size.Y * .117f, em * 2.6f, em * 5.3f);
-        var foot = (compact ? 2.55f : 4.35f) * em;
-        var section = compact ? .38f * em : Math.Clamp((size.Y - 25 * em) * .09f, em * 1.24f, em * 2.14f);
-        var row = Math.Min(3.42f * em, (size.Y - brand - foot - GroupTitles.Length * section - em * .6f) / RailPages.Length);
-        var bottom = pos.Y + size.Y;
         var brandY = pos.Y + brand * .5f;
         var selected = UiPaint.Pack(ToolboxUi.Selected);
         var hover = Light;
@@ -178,21 +173,23 @@ internal sealed partial class WindowManagerModule
             WithOpacity(selected, .56f), WithOpacity(hover, .26f), 0, 0);
         draw.AddLine(pos + new Vector2(size.X - 1, 0), pos + size - Vector2.UnitX, Line);
         draw.AddLine(new(left, pos.Y + brand), new(right, pos.Y + brand), Line);
-        if (art?.Brand is { } logo)
-        {
-            var scale = Math.Min((right - left) * .94f / logo.Width, brand * .84f / logo.Height);
-            var half = new Vector2(logo.Width, logo.Height) * (.5f * scale);
-            var center = new Vector2((left + right) * .5f, brandY);
-            draw.AddImage(logo.Handle, center - half, center + half, LogoTint);
-        }
-        else Label(new(left + .68f * em, brandY), "AETHER GHOST", White, right - left);
+        const string title = "AETHER GHOST";
+        var gap = .6f * em;
+        var iconSize = Math.Min(brand * .72f, size.X * .25f);
+        iconSize = Math.Min(iconSize, Math.Max(0, right - left - gap - ImGui.CalcTextSize(title).X));
+        if (iconSize > 0)
+            art?.Emblem(new(left + .18f * em + iconSize * .5f, brandY), iconSize);
+        var wordmark = left + iconSize + gap;
+        Label(new(wordmark, brandY - (compact ? 0 : .61f * em)), title, White, right - wordmark);
+        if (!compact)
+            Label(new(wordmark, brandY + .65f * em), "常用工具", Muted, right - wordmark);
 
         var y = pos.Y + brand + .13f * em;
         for (var i = 0; i < RailPages.Length; ++i)
         {
             if (GroupStart(i) is { } group)
             {
-                var baseY = y + section * .54f;
+                var baseY = MathF.Round(y + section * .54f);
                 if (!compact)
                 {
                     var label = left + .65f * em;
@@ -210,47 +207,27 @@ internal sealed partial class WindowManagerModule
             if (HitAt("##nav" + icon, start, end - start)) SelectMenu(item);
             MenuHint(item);
             var active = IsSelected(item);
-            var hovered = ImGui.IsItemHovered() || ImGui.IsItemFocused();
-            var mid = (start.Y + end.Y) * .5f;
-            if (active)
-            {
-                draw.AddRectFilled(start, end, selected, .24f * em);
-                draw.AddRectFilled(new(start.X, mid - row * .28f), new(start.X + .19f * em, mid + row * .28f), Ice, .1f * em);
-            }
-            else if (hovered) draw.AddRectFilled(start, end, hover, .24f * em);
-            var anchor = new Vector2(left + 1.3f * em, mid);
+            var hovered = SuiteUi.Highlighted();
+            var anchor = SuiteUi.NavRow(start, end, em, MenuTitle(item), (i + 1).ToString("00"),
+                active, hovered, ToolboxUi.Colors, Ice, Text, White, Muted);
             var color = active ? Ice : hovered ? White : Text;
             if (item == ToolPage.Input) InputSettingsPage.DrawIcon(anchor, em * 1.12f, color);
             else art?.Symbol(icon, anchor, 1.12f * em, color);
-            var title = MenuTitle(item);
-            var number = (i + 1).ToString("00");
-            var labelX = left + 2.49f * em;
-            var numberX = right - .38f * em - ImGui.CalcTextSize(number).X;
-            Label(new(labelX, mid), title, active || hovered ? White : Text, right - labelX);
-            if (labelX + ImGui.CalcTextSize(title).X + .32f * em <= numberX)
-                Label(new(numberX, mid), number, active ? White : Muted, right - numberX);
             y += row;
         }
 
-        var quickSize = new Vector2(right - left - ToolboxHelp.InlineWidth, (compact ? 1.85f : 2.16f) * em);
-        var quickPos = new Vector2(left, bottom - foot + .23f * em);
-        draw.AddLine(new(left, bottom - foot - .17f * em), new(right, bottom - foot - .17f * em), Line);
-        if (HitAt("##travel", quickPos, quickSize)) SelectMenu(ToolPage.WorldVisit);
+        var (quickPos, quickSize) = SuiteUi.DrawRailFooter(pos, size, nav, em, BuildLabel, Line, Muted);
+        if (SuiteUi.Shortcut("##travel", quickPos, quickSize)) SelectMenu(ToolPage.WorldVisit);
         var travelActive = IsSelected(ToolPage.WorldVisit);
-        var travelHover = ImGui.IsItemHovered() || ImGui.IsItemFocused();
+        var travelHover = SuiteUi.Highlighted();
         var tint = travelActive || travelHover ? White : Text;
-        var fill = travelActive ? selected : travelHover ? hover : UiPaint.Ink(UiPart.Button, ToolboxUi.Backdrop(0x9B34302C));
-        draw.AddRectFilled(quickPos, quickPos + quickSize, fill, .22f * em);
-        draw.AddRect(quickPos, quickPos + quickSize, travelActive ? Ice : Line, .22f * em);
-        var midY = quickPos.Y + quickSize.Y * .5f;
-        var quickCenter = quickPos.X + quickSize.X * .5f;
-        var halfWidth = ImGui.CalcTextSize(QuickWorldVisit.Title).X * .5f;
-        DrawWorldIcon(new(quickCenter - halfWidth - .26f * em, midY), em, travelActive ? Ice : tint);
-        Label(new(quickCenter + .76f * em - halfWidth, midY), QuickWorldVisit.Title, tint, quickSize.X);
+        var fill = ToolboxUi.Colors.ControlFill(travelActive, travelHover, SuiteColors.Button);
+        var iconCenter = SuiteUi.ShortcutLabel(quickPos, quickSize, em, QuickWorldVisit.Title, fill,
+            travelActive ? Ice : Line, tint);
+        DrawWorldIcon(iconCenter, em, travelActive ? Ice : tint);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(.8f * em));
         try { ToolboxHelp.Inline(ToolboxHelp.WorldVisit); }
         finally { ImGui.PopStyleVar(); }
-        if (!compact) Label(new(left + .55f * em, bottom - em * .97f), "v" + DisplayVersion, Muted, right - left);
     }
 
     private readonly LocalToolkit.Styling.RecommendedPreset<LocalToolkit.Configuration> recommended = new(

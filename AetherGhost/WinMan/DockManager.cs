@@ -213,8 +213,8 @@ internal sealed unsafe partial class DockManager
             ImGuiP.SetWindowSize(window, member.OriginalBounds.Size, ImGuiCond.Always);
             ImGuiP.SetWindowCollapsed(window, member.OriginalCollapsed, ImGuiCond.Always);
         }
-        if (group.SelectedMemberId == member.WindowId)
-            group.SelectedMemberId = group.Members.Count > 0 ? group.Members[0].WindowId : 0;
+        if (member.WindowId != 0 && group.SelectedMemberId == member.WindowId)
+            group.SelectedMemberId = group.Members.Find(m => m.WindowId != 0)?.WindowId ?? 0;
         save();
         log.Information("[窗口管理] 已把 {Member} 移出 {Group}。", DiagnosticIds.LabelFor(member), DiagnosticIds.LabelFor(group));
     }
@@ -337,7 +337,7 @@ internal sealed unsafe partial class DockManager
         var tracked = group.Members.Where(m => actual.Contains(m.WindowId)).Select(m => m.WindowId).ToList();
         if (tracked.SequenceEqual(actual)) return;
 
-        var byId = group.Members.ToDictionary(m => m.WindowId);
+        var byId = group.Members.Where(m => m.WindowId != 0).ToDictionary(m => m.WindowId);
         var reordered = new List<ManagedMember>(group.Members.Count);
         foreach (var id in actual)
             if (byId.TryGetValue(id, out var member) && !reordered.Contains(member)) reordered.Add(member);
@@ -1259,6 +1259,8 @@ internal sealed unsafe partial class DockManager
 
     internal static string DefaultTitle(ManagedMember member)
     {
+        if (member.LiveOwner == "BossModReborn" && RadarKey(member.LiveName))
+            return member.WindowId == 0 ? "BMR 战斗雷达（等待绘制）" : "BMR 战斗雷达";
         var title = member.LiveName.Split("###", 2, StringSplitOptions.None)[0].Trim();
         return title.Length > 0 ? title : member.LiveName;
     }
@@ -1329,7 +1331,7 @@ internal sealed unsafe partial class DockManager
         var expectedKey = RestoreMatch.WindowKey(member.LiveName);
         if (expectedKey.IsEmpty) return default;
 
-        var window = ImGuiP.FindWindowByID(member.WindowId);
+        var window = member.WindowId == 0 ? default : ImGuiP.FindWindowByID(member.WindowId);
         var name = window.Handle != null ? Name(window) : string.Empty;
         if (!RestoreMatch.WindowKey(name).SequenceEqual(expectedKey))
         {
@@ -1346,6 +1348,16 @@ internal sealed unsafe partial class DockManager
             foreach (var group in config.Groups)
                 if (group.Members.Exists(other => other != member && other.WindowId == window.ID))
                     return default;
+
+            // A reserved BMR tab has no real ID or geometry yet. Ignore dormant
+            // ImGui records and capture the first live layout before moving it.
+            if (previousId == 0 && expectedKey.SequenceEqual(BossRadarTabTitle.WindowId)
+                && member.OwnerInternalName == "BossModReborn")
+            {
+                if (!Inspectable(window) || !HasRebornRadar() || !CanManage(window, true)
+                    || window.SizeFull.X <= 0 || window.SizeFull.Y <= 0) return default;
+                CaptureOriginal(member, window);
+            }
 
             foreach (var group in config.Groups)
                 if (previousId != 0 && group.SelectedMemberId == previousId && group.Members.Contains(member))
@@ -1495,31 +1507,55 @@ internal sealed unsafe partial class DockManager
         return (inset, fullscreen ? span + gap + right : corner ? right : 0);
     }
 
+    private const string RadarLabel = "BMR 战斗雷达（BossMod Reborn）";
+    private const string RadarWaiting = "等待 BMR 绘制雷达，出现后自动接入";
+
+    private bool HasRebornRadar()
+    {
+        // Both providers use the same ImGui key. Never infer ownership from
+        // a localized encounter title or an old entry in dalamudUI.ini.
+        try { return pi != null && BossWindowLink.SoleProvider(pi.InstalledPlugins) == "BossModReborn"; }
+        catch (Exception) { return false; } // plugin list replaced during reload
+    }
+
+    private static bool RadarKey(string name) => RestoreMatch.WindowKey(name).SequenceEqual(BossRadarTabTitle.WindowId);
+
     public List<WindowCandidate> Candidates()
     {
         var result = new List<WindowCandidate>();
         if (!Ready) return result;
+        var reborn = HasRebornRadar();
+        var offerRadar = reborn && Membership(0, BossRadarTabTitle.WindowId).Member == null;
         var windows = ImGui.GetCurrentContext().Windows;
         for (var i = 0; i < windows.Size; i++)
         {
             var window = windows[i];
-            if (!CanManage(window)) continue;
-            if (config.Groups.Any(g => g.Members.Any(m => m.WindowId == window.ID))) continue;
+            if (!Inspectable(window)) continue;
             var name = Name(window);
-            var title = name.Split("##", 2, StringSplitOptions.None)[0];
+            var radar = reborn && RadarKey(name);
+            if (radar)
+            {
+                if (!offerRadar) continue;
+                offerRadar = false;
+            }
+            if (!CanManage(window, radar)) continue;
+            if (config.Groups.Any(g => g.Members.Any(m => m.WindowId == window.ID))) continue;
+            var title = radar ? RadarLabel : name.Split("##", 2, StringSplitOptions.None)[0];
             if (string.IsNullOrWhiteSpace(title)) continue;
             var tabs = window.DockNode.Handle == null ? 1 : window.DockNode.Windows.Size;
             result.Add(new WindowCandidate(window.ID, name, title, tabs));
         }
+        if (offerRadar)
+            result.Add(new WindowCandidate(0, BossRadarTabTitle.WindowId, RadarLabel + " · " + RadarWaiting, 1));
         return result.OrderBy(x => x.Title, StringComparer.CurrentCulture).ToList();
     }
 
     private static string Name(ImGuiWindowPtr window) => Marshal.PtrToStringUTF8((nint)window.Name) ?? string.Empty;
 
-    private static bool CanManage(ImGuiWindowPtr window) => Exclusion(window).Length == 0;
+    private static bool CanManage(ImGuiWindowPtr window, bool reborn = false) => Exclusion(window, reborn).Length == 0;
 
     // Keep admission and the inspector's explanation on the same policy.
-    private static string Exclusion(ImGuiWindowPtr window)
+    private static string Exclusion(ImGuiWindowPtr window, bool reborn = false)
     {
         if (window.Handle == null || window.Name == null || window.NameBufLen is <= 0 or > 8192 || !(window.Active || window.WasActive)) return "窗口已关闭";
         if (window.IsFallbackWindow) return "系统绘制层";
@@ -1529,7 +1565,11 @@ internal sealed unsafe partial class DockManager
         if ((flags & ImGuiWindowFlags.Tooltip) != 0) return "临时提示";
         if ((flags & (ImGuiWindowFlags.Popup | ImGuiWindowFlags.Modal | ImGuiWindowFlags.ChildMenu)) != 0) return "弹窗或菜单";
         if ((flags & ImGuiWindowFlags.DockNodeHost) != 0) return "停靠容器";
-        if (Name(window).Contains("###LocalToolkit.WinMan.Host.", StringComparison.Ordinal)) return "组合外框";
+        var name = Name(window);
+        if (name.Contains("###LocalToolkit.WinMan.Host.", StringComparison.Ordinal)) return "组合外框";
+        // BMR Lock/TrishaMode makes the radar click-through. Only the group
+        // frame needs mouse input. Keep the native window's flags unchanged.
+        if (reborn && RadarKey(name)) flags &= ~(ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoMouseInputs);
         if ((flags & ImGuiWindowFlags.NoMouseInputs) != 0)
             return (flags & ImGuiWindowFlags.NoMove) != 0 ? "移动已锁定，鼠标穿透" : "鼠标穿透";
         if ((flags & ImGuiWindowFlags.NoDocking) != 0) return "插件禁止停靠";
@@ -1539,22 +1579,55 @@ internal sealed unsafe partial class DockManager
         return window.DockNode.Handle == null && (flags & ImGuiWindowFlags.NoMove) != 0 ? "移动已锁定" : "";
     }
 
+    private static void CaptureOriginal(ManagedMember member, ImGuiWindowPtr window)
+    {
+        var dock = window.DockNode;
+        member.OriginalDockId = window.DockId;
+        member.OriginalDockFlags = dock.Handle == null ? 0 : (uint)dock.LocalFlags;
+        member.OriginalDockOrder = window.DockOrder;
+        member.OriginalBounds = new ScreenRect(window.Pos.X, window.Pos.Y, window.SizeFull.X, window.SizeFull.Y);
+        member.OriginalCollapsed = window.Collapsed;
+        member.OriginalDockBounds = dock.Handle == null ? default : new ScreenRect(dock.Pos.X, dock.Pos.Y, dock.Size.X, dock.Size.Y);
+    }
+
     private void ImportNow(uint id, ManagedGroup? target)
     {
-        var selected = ImGuiP.FindWindowByID(id);
-        if (!CanManage(selected)) return;
+        if (target != null && !config.Groups.Contains(target)) return;
+        var reborn = HasRebornRadar();
+        var selected = id == 0 ? ImGuiP.FindWindowByName(BossRadarTabTitle.WindowId) : ImGuiP.FindWindowByID(id);
+        if (id == 0)
+        {
+            if (!reborn || Membership(0, BossRadarTabTitle.WindowId).Member != null) return;
+            if (!Inspectable(selected))
+            {
+                // Zero means unbound. No fake ImGui window, guessed hash or
+                // startup restore request while BMR has no active module.
+                var reserved = target ?? new ManagedGroup { Title = $"窗口组合 {config.Groups.Count + 1}" };
+                reserved.Members.Add(new ManagedMember
+                {
+                    NativeName = "BMR 战斗雷达" + BossRadarTabTitle.WindowId,
+                    OwnerInternalName = "BossModReborn",
+                    RestoreOnStartup = false,
+                });
+                if (target == null) config.Groups.Add(reserved);
+                save();
+                log.Information("[窗口管理] 已为 {Group} 预留 BMR 战斗雷达标签。", DiagnosticIds.LabelFor(reserved));
+                return;
+            }
+            if (!RadarKey(Name(selected))) return;
+        }
+        if (!CanManage(selected, reborn)) return;
         var windows = new List<uint>();
         if (selected.DockNode.Handle != null)
         {
             var siblings = selected.DockNode.Windows;
-            for (var i = 0; i < siblings.Size; i++) if (CanManage(siblings[i])) windows.Add(siblings[i].ID);
+            for (var i = 0; i < siblings.Size; i++) if (CanManage(siblings[i], reborn)) windows.Add(siblings[i].ID);
         }
         else windows.Add(selected.ID);
         var original = selected.DockNode.Handle == null
             ? new ScreenRect(selected.Pos.X, selected.Pos.Y, selected.SizeFull.X, selected.SizeFull.Y)
             : new ScreenRect(selected.DockNode.Pos.X, selected.DockNode.Pos.Y, selected.DockNode.Size.X, selected.DockNode.Size.Y);
         var area = ScreenGeometry.SelectWorkArea(original, MonitorLayout.WorkAreas());
-        if (target != null && !config.Groups.Contains(target)) return;
         var group = target ?? new ManagedGroup
         {
             Title = $"窗口组合 {config.Groups.Count + 1}",
@@ -1563,22 +1636,18 @@ internal sealed unsafe partial class DockManager
         foreach (var windowId in windows.Distinct())
         {
             var window = ImGuiP.FindWindowByID(windowId);
-            if (!CanManage(window)) continue;
-            var dock = window.DockNode;
+            if (!CanManage(window, reborn)) continue;
             var nativeName = Name(window);
             if (config.Groups.Any(g => g.Members.Exists(member => member.WindowId == windowId
                 || RestoreMatch.WindowKey(member.LiveName).SequenceEqual(RestoreMatch.WindowKey(nativeName))
                 || RestoreMatch.WindowKey(member.NativeName).SequenceEqual(RestoreMatch.WindowKey(nativeName))))) continue;
-            group.Members.Add(new ManagedMember
+            var imported = new ManagedMember
             {
-                WindowId = window.ID, NativeName = nativeName, OriginalDockId = window.DockId,
-                OriginalDockFlags = dock.Handle == null ? 0 : (uint)dock.LocalFlags,
-                OriginalDockOrder = window.DockOrder,
-                OriginalBounds = new ScreenRect(window.Pos.X, window.Pos.Y, window.SizeFull.X, window.SizeFull.Y),
-                OriginalCollapsed = window.Collapsed,
-                OriginalDockBounds = dock.Handle == null ? default : new ScreenRect(dock.Pos.X, dock.Pos.Y, dock.Size.X, dock.Size.Y),
-                OwnerInternalName = ResolveOwner(nativeName),
-            });
+                WindowId = window.ID, NativeName = nativeName,
+                OwnerInternalName = reborn && RadarKey(nativeName) ? "BossModReborn" : ResolveOwner(nativeName),
+            };
+            CaptureOriginal(imported, window);
+            group.Members.Add(imported);
         }
         if (group.Members.Count == 0) return;
         if (target == null) config.Groups.Add(group);

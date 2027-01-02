@@ -35,7 +35,7 @@ internal sealed class FlagRouteTests
         var world = new Dictionary<string, object> { ["LandAndDismount"] = true, ["QueueIfBusy"] = false };
         check(configure(world, false) && !world.ContainsKey("UseAetherytes") &&
             !configure(world, true) && world["UseAetherytes"] is false && world["LandAndDismount"] is true,
-            "一键跨服单人可继承传送，组队仅改大水晶权限");
+            "首次请求继承传送设置，原生传送受理后只关闭大水晶权限");
         check(compatible(realm, options) && !compatible(toolkit, options) && !compatible(realm, config), "旗标费用接口校验");
         var center = route.GetMethod("Center", Static)!.CreateDelegate<Func<Vector2, Vector3>>()(new(24, 62));
         var radius = (float)route.GetField("Radius", Static)!.GetRawConstantValue()!;
@@ -65,11 +65,11 @@ internal sealed class FlagRouteTests
             foreach (var fare in new[] { 0, 1, 2 })
             foreach (var mount in new[] { 0, -1, 236 })
             foreach (var local in new[] { false, true })
-            foreach (var grouped in new[] { false, true })
+            foreach (var teleportIssued in new[] { false, true })
             {
                 var request = build(fare, mount, local);
-                check(configure(request, grouped) == (!grouped && fare != 2),
-                    "组队或禁付费时不得保留大水晶权限");
+                check(configure(request, teleportIssued) == (!teleportIssued && fare != 2),
+                    "已受理原生传送或禁止付款时，MTR 不得再发起大水晶传送");
                 object[] args = [132u, center, radius, false, request];
                 probe.received = null;
                 check(invoke.Invoke(gate, [args]) is Task { IsCompletedSuccessfully: true } &&
@@ -82,7 +82,7 @@ internal sealed class FlagRouteTests
                 bool On(string key) => Read(result, key) is true;
                 check(On("StayInZone") == local && On("UseAethernet") == enabled, "旗标区域与城内水晶");
                 check(On("PreferFastest") == (fare != 1) && On("PreferCheapest") == (fare == 1), "旗标时间与费用优先级");
-                check(paid.All(k => On(k) == (enabled && fare != 2 && (!grouped || k != "UseAetherytes"))) &&
+                check(paid.All(k => On(k) == (enabled && fare != 2 && (!teleportIssued || k != "UseAetherytes"))) &&
                     (int)Read(result, "MinimumGilReserve")! == (fare == 2 ? 999_999_999 : 12345), "旗标交通权限和保留金");
                 check(On("UseMount") == (enabled || mount != 0) && On("UseMountRoulette") == (mount == 0 ? enabled : mount == -1) &&
                     (uint)Read(result, "MountId")! == (mount switch { 0 => 42u, -1 => 0u, _ => 236u }), "旗标继承、随机与指定坐骑");

@@ -22,7 +22,7 @@ internal sealed partial class QuickWorldVisit
     private void DrawCompany()
     {
         ImGui.TextWrapped("选择主城直达冒险者分队兵营或交军票的人事负责人。只进入所属军团的军营，其他军营停在门口。交军票只带到柜台，不会提交装备。");
-        ImGui.TextWrapped("优先使用 SPARROW。寻路失败或不可用时，若队伍及费用设置允许，可改用探路者。");
+        ImGui.TextWrapped("优先使用 SPARROW。寻路失败或不可用时，若费用设置允许，可改用探路者。");
         if (navigation.VisitNotice(panel: true) is { } notice)
             ImGui.TextWrapped($"跨区步行和海都上下层换乘可用 SPARROW。同区也支持 Navex 和 vnavmesh。{notice}");
         var member = player.GrandCompany.RowId;
@@ -91,7 +91,6 @@ internal sealed partial class QuickWorldVisit
             { End($"没有抵达{label}，已停止本次行程。"); return; }
             route = null;
             provider = null;
-            mayTeleport = false;
             atHub = true;
         }
         if (objects.LocalPlayer is not { } actor) return;
@@ -138,7 +137,7 @@ internal sealed partial class QuickWorldVisit
                 return;
             }
         }
-        if (!local && company.Zone != 128 && navigation.VisitProvider == null && !crystals.InParty &&
+        if (!local && company.Zone != 128 && navigation.VisitProvider == null &&
             snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
         {
             var quote = FlagRoute.Direct(crystals.Read(), company.Zone, default, prefs.Current.FlagFare, company.Hub);

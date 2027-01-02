@@ -13,6 +13,13 @@ internal static partial class ToolboxHelp
             "PvP 自动选敌保护由 DREDGEN 管理，请在其「选敌 → BossMod 联动」页单独设置。",
         ]);
 
+    internal static readonly HelpTopic BossDutyMovement = new(
+        "进本时开启 BMR 自动移动", "默认开启。每次进入 PvE 副本后检查一次，自动移动已开启时保持原状。",
+        [
+            "仅操作 BossMod Reborn 的自动移动开关，保留跟随选择、移动模式和暂停设置。开启等待首次倒数时，遵循倒数限制。",
+            "同一副本内手动关闭、团灭重来、换层或热重载机灵都不会再次开启。关闭此项不改变 BMR 当前状态。",
+        ]);
+
     internal static readonly HelpTopic BossLoginFollow = new(
         "登录后让 BossMod 跟随自己",
         "在 BossMod 识别角色后选择跟随自己（#0），启用内置 AI。自动躲避还需要开启 BossMod 的移动。",
@@ -522,6 +529,7 @@ internal static partial class ToolboxHelp
             "用 AutoDuty 跑副本、等待进本、循环刷本，或用它的「移动／寻路」去兵营、旅馆、地图旗标等地点时，会跳过收刀暂停。",
             "QST（Questionable）执行任务，或 SPARROW、MappingTheRealm、vnavmesh、Navex 正在算路或移动时，跳过收刀暂停。活动结束后按当前拔刀状态重新判断。仅加载插件或打开窗口时仍会正常检查武器。",
             "游戏自动收刀也会触发这项功能。「PvE 战斗」页会显示当前是收刀暂停，还是有任务或路线在运行。",
+            "同场复活后立即让出机制走位。「生还」期间暂缓自动循环，必要的避险位移仍可使用。保护结束后，若阵亡前已放行且仍在战斗，起身时的收刀不会卡住原循环。再次拔刀后恢复通常规则。",
             "「等待首次倒数」独立生效。以上操作即使能跳过收刀暂停，也不能结束倒数等待。",
         ],
         Scope: "适用于已接入的 BossMod 和 WrathCombo PvE 自动操作。活动例外取决于能否读到对应插件的运行状态。已提交给游戏的动作仍会结算。");
@@ -568,7 +576,7 @@ internal static partial class ToolboxHelp
         QuickWorldVisit.Title,
         "按地区传送、回住宅或旅馆、去军营或交军票，也能跨服、回原服和前往旗标。",
         [
-            "点击侧栏底部的「轨道转移」、窄窗口顶部的地球图标，或输入 /agtravel 打开旅行页。可搜索、收藏已解锁的大水晶，按当前报价传送。组队时不会发起邀请队友的传送。不许付款时会拦截收费传送。",
+            "点击侧栏底部的「轨道转移」、窄窗口顶部的地球图标，或输入 /agtravel 打开旅行页。可搜索、收藏已解锁的大水晶，按当前报价传送。组队时也可自己传送，队友可以接受或忽略游戏邀请。不许付款时会拦截收费传送。",
             "在传送页按地区筛选大水晶，也能直达个人房屋、部队房屋和个人公寓。住宅只显示当前角色可用的报价。跨服页按原大区分组，服名与访问资格以游戏列表为准。",
             "在「按址前往」选择服务器、主城与住宅区，填写区号（1–30）和房号（1–60）。例如 /agtravel house 太阳海岸 海都 1 31。地面骑乘时先下马，需要时先跨服，再经主城大水晶和住宅区小水晶前往门外。飞行中请先着陆，需已解锁相应传送。不会进屋。",
             "「按址前往」的地址表单下方是「收藏与备注」和「历史记录」。点行内「前往」直接出发，点地址文字只回填。两份列表都能直接收藏、取消收藏和编辑备注，点击「备注」后核对门牌再保存。收藏不限条数，可按备注、服务器、住宅区或门牌查找。历史上限按角色设置，默认 10 条，调低时先确认要移除的记录。清空历史不影响收藏和备注。取消收藏保留备注，编辑时留空保存可删除备注。",
@@ -585,9 +593,12 @@ internal static partial class ToolboxHelp
         "查看探路者、SPARROW、MappingTheRealm（MTR）、vnavmesh 和 Navex 的状态，为工具箱的视线接近选择引擎。",
         [
             "前往旗标可从「快捷键与热键栏」拖出。面板、热键栏和 /agflag 共用一个开关，再按一次可停止行程和待恢复的路线。手动移动后自动续行。",
-            "使用 SPARROW 时可分别开关长途自动骑乘和飞行。已骑乘时沿用当前坐骑。可指定已解锁坐骑，自动选择或指定坐骑未解锁时用游戏坐骑轮盘。",
+            "使用 SPARROW 时，根据风脉解锁和当前飞行权限自动起飞，近距离也适用。确认可落脚后自动降落，可选抵达后下马。已潜水时仅前往同区同层旗标。",
+            "已骑乘时沿用当前坐骑。可指定已解锁坐骑或使用坐骑轮盘。只能走地面时，超过 35 米才自动骑乘。",
+            "同城和同一住宅小区内会比较直达与免费传送网。旗标没有小区号，先进入目标小区，再前往主区或扩建区。",
             "最短耗时优先快，最低费用优先省钱，两者都可能自动消耗金币。不许付款时只走免费路线，AETHER GHOST 可使用零报价的普通大水晶。",
-            "自动接近优先 SPARROW，其次是 Navex、vnavmesh 和 MTR。也可限定为仅使用 MTR 或 vnavmesh。旗标优先使用 SPARROW 和游戏交通，寻路失败或不可用时可改用探路者。组队或禁止付款时不调用探路者。",
+            "组队不影响大水晶传送。需要更换服务器时，组队期间使用游戏原生跨界菜单，避免探路者自动退队。",
+            "自动接近优先 SPARROW，其次是 Navex、vnavmesh 和 MTR。也可限定为仅使用 MTR 或 vnavmesh。普通旗标路线优先使用 SPARROW 和游戏交通，寻路失败或不可用时可改用探路者。禁止付款时不调用探路者。",
             "切换引擎前先确认原路线已释放。其他路线正在运行、暂停或状态不明时，自动接近和身位、群攻站位建议会让行。",
             "不接管第三方插件的路线。手动移动或点击停止会结束本次接近，仅取消能确认属于工具箱的路径。",
         ],
@@ -726,7 +737,7 @@ internal static partial class ToolboxHelp
         [
             AllianceHealing, AllianceCleanse, AllianceRaise, AllianceExtraHeals, AllianceHealingThreshold, AllianceHealToFull,
         ]),
-        ("战斗 · BossMod 联动", [BossPvpTarget, BossLoginFollow, MaintainCombatRange, SmartEvade, EvadePrefer, EvadeReserve, EvadeSprint, EvadeLog]),
+        ("战斗 · BossMod 联动", [BossPvpTarget, BossLoginFollow, BossDutyMovement, MaintainCombatRange, SmartEvade, EvadePrefer, EvadeReserve, EvadeSprint, EvadeLog]),
         ("战斗 · 近战自动身位",
         [
             MeleePositionals, MeleePositionalSolo, MeleePositionalIncludeCleared, MeleePositionalsInAutoDuty,

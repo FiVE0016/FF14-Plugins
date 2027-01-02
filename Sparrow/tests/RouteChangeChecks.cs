@@ -60,6 +60,15 @@ internal static class RouteChangeChecks
         check(t.Next(p=>p.X==2 ? null : p.X==3 ? p+Vector3.UnitY : p,500) &&
             t.Pad.X==6 && t.Stage==AirTransfer.Step.WalkOut && !t.Touchdown(t.Pad,false,true),
             "takeoff skips blocked and wrong-floor pads without triggering a landing");
+        var flag=new AirTransfer(target,1.5f) { LandAtFlag=true };
+        flag.ApproachFlag(target,600);
+        var falling=target+Vector3.UnitY*.4f;
+        check(flag.GroundCheckAt==null && flag.AtPad(falling) && !flag.Touchdown(falling,false,false),
+            "clearing flight near the flag does not confirm footing on a falling frame");
+        flag.GroundCheckAt=740;
+        check(!flag.Touchdown(flag.FlightGoal,false,true) && !flag.Touchdown(target,true,true) &&
+            flag.Touchdown(target,false,true) && flag.Since==600 && flag.GroundCheckAt==740 && t.GroundCheckAt==null,
+            "a pending ground check keeps its own start time and needs a dry landing on this flag's pad");
         var experience=new SpatialExperience();
         experience.Bind(1,2,3,TravelMode.Flight);
         var start=Vector3.UnitY*6;

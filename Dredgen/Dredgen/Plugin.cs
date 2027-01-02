@@ -154,6 +154,7 @@ public sealed partial class Plugin : IDisposable
             _ = DredgenInstallerIcon.Refresh(pi, framework, log, iconLifetime.Token);
         }
         var now = Environment.TickCount64;
+        FlushCrystalRange(now);
         blessing.Update(combat.Preferences.Current.PvpSnowBlessing,
             client.IsLoggedIn && client.IsPvP, client.TerritoryType);
         // Give AG one framework tick to release its PvE target patch, in either load order.
@@ -170,6 +171,15 @@ public sealed partial class Plugin : IDisposable
             if (now < nextWarning) return;
             nextWarning = now + 30000;
             log.Warning("BossMod 选敌保护暂时不可用。{Error}", DiagnosticPrivacy.Error(e));
+        }
+    }
+
+    private void FlushCrystalRange(long now, bool closing = false)
+    {
+        try { combat?.Preferences.FlushCrystalRange(now, closing); }
+        catch (Exception ex)
+        {
+            log.Warning("[水晶小地图] 视野半径保存失败。{Error}", DiagnosticPrivacy.Error(ex));
         }
     }
 
@@ -197,6 +207,7 @@ public sealed partial class Plugin : IDisposable
             pi.UiBuilder.OpenMainUi -= window.Open;
             pi.UiBuilder.OpenConfigUi -= window.Open;
         }
+        FlushCrystalRange(Environment.TickCount64, closing: true);
         if (registered) commands.RemoveHandler(Command);
         MaintenancePanel.BlessingStatus = null;
         foreach (var component in new IDisposable?[] { crystalWheel, api, palette, mapButton, hooks, combat, monk, blessing, boss })

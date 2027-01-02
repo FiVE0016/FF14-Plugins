@@ -28,20 +28,6 @@ public sealed partial class Plugin
 
     private void ReplayPanel()
     {
-        bool narrow=ImGui.GetContentRegionAvail().X<ImGui.GetFontSize()*35;
-        if(mapOnly)
-        {
-            if(ImGui.Button("返回导航")) { Open();return; }
-            ImGui.SameLine();
-        }
-        if(ImGui.Button("刷新记录")) OpenReplay();
-        if(!narrow || !mapOnly) ImGui.SameLine();
-        ImGui.TextColored(Amber,settings.RecordRoutes?"故障回放 · 只读":"只读回放 · 记录已关闭");
-        if(historyTapes.FirstOrDefault(t=>t.Fault) is {} recent)
-        {
-            if(!narrow) ImGui.SameLine();
-            if(ImGui.Button("最近异常")) SelectReplay(recent);
-        }
         if(reading is { IsCompleted:true } task)
         {
             reading=null;
@@ -52,11 +38,10 @@ public sealed partial class Plugin
             }
             else { _=task.Exception; recorderWarning="历史记录读取失败"; }
         }
-        if((archive?.Error??recorderWarning) is {} warning) ImGui.TextColored(Amber,warning);
-        if(reading!=null) ImGui.TextColored(Muted,"正在读取本机记录…");
         if(replay is not {} tape)
         {
-            if(reading==null) ImGui.TextWrapped("还没有记录。开始导航后可刷新查看当前片段。预览和 PvP 不记录。");
+            if(reading==null) ImGui.TextWrapped("还没有记录。开始导航后，点顶部的刷新图标查看当前片段。预览和 PvP 不记录。");
+            else ImGui.TextColored(Muted,"正在读取本机记录…");
             return;
         }
         ImGui.SetNextItemWidth(-1);
@@ -86,7 +71,11 @@ public sealed partial class Plugin
             replayIndex=tape.At((int)Math.Min(end,elapsed));
             if(elapsed>=end) playAt=0;
         }
-        if(ImGui.Button(playAt==0?"播放":"暂停"))
+        var gap=ImGui.GetStyle().ItemSpacing.X;
+        var width=ImGui.GetContentRegionAvail().X;
+        var cols=width>=6*(ImGui.CalcTextSize("下个异常").X+ImGui.GetFontSize())+5*gap?6:3;
+        var button=new Vector2(Math.Max(1,MathF.Floor((width-(cols-1)*gap)/cols)),ImGui.GetFrameHeight());
+        if(ImGui.Button(playAt==0?"播放":"暂停",button))
         {
             if(playAt==0)
             {
@@ -97,15 +86,15 @@ public sealed partial class Plugin
             else playAt=0;
         }
         ImGui.SameLine();
-        if(ImGui.Button("上一帧")) Seek(replayIndex-1);
+        if(ImGui.Button("上一帧",button)) Seek(replayIndex-1);
         ImGui.SameLine();
-        if(ImGui.Button("下一帧")) Seek(replayIndex+1);
-        if(!narrow) ImGui.SameLine();
-        if(ImGui.Button("上个异常")) Seek(tape.Find(replayIndex-1,-1,true));
+        if(ImGui.Button("下一帧",button)) Seek(replayIndex+1);
+        if(cols==6) ImGui.SameLine();
+        if(ImGui.Button("上个异常",button)) Seek(tape.Find(replayIndex-1,-1,true));
         ImGui.SameLine();
-        if(ImGui.Button("下个异常")) Seek(tape.Find(replayIndex+1,1,true));
-        if(ImGui.GetContentRegionAvail().X>21*ImGui.GetFontSize() || narrow) ImGui.SameLine();
-        if(ImGui.Button(focusedReplay?"看全程":"看局部")) focusedReplay=!focusedReplay;
+        if(ImGui.Button("下个异常",button)) Seek(tape.Find(replayIndex+1,1,true));
+        ImGui.SameLine();
+        if(ImGui.Button(focusedReplay?"看全程":"看局部",button)) focusedReplay=!focusedReplay;
 
         int ms=frames[replayIndex].Ms;
         ImGui.SetNextItemWidth(-1);
@@ -122,6 +111,18 @@ public sealed partial class Plugin
                 item.Alert?0xff7372ff:0xff80928e,item.Alert?2:1);
         }
         ImGui.Dummy(new(w,8));
+        ReplayMap(tape,frames[replayIndex]);
+    }
+
+    private void ReplayDetails()
+    {
+        ImGui.TextColored(Amber,settings.RecordRoutes?"回放诊断 · 只读":"回放诊断 · 记录已关闭");
+        if (replay is not { } tape)
+        {
+            ImGui.TextUnformatted("暂无记录。开启记录后，正常导航的路段会保存在本机。");
+            return;
+        }
+        var frames=tape.Frames;
         var f=frames[replayIndex];
         int last=tape.Find(replayIndex,-1,false);
         if(last>=0)
@@ -129,7 +130,7 @@ public sealed partial class Plugin
             var entry=frames[last];
             ImGui.TextColored(entry.Alert?new(1,.5f,.42f,1):Amber,$"{entry.Ms/1000f:F2} 秒");
             ImGui.SameLine();
-            ImGui.TextWrapped(entry.Event);
+            ImGui.TextUnformatted(entry.Event);
         }
         var state=f.Flags;
         string condition=state.HasFlag(Motion.Dive)?"潜水":state.HasFlag(Motion.Swim)?"水中":
@@ -138,21 +139,20 @@ public sealed partial class Plugin
             (state.HasFlag(Motion.Loading)?" · 加载":"")+(state.HasFlag(Motion.Risk)?" · 沿途威胁":"");
         string steer=state.HasFlag(Motion.Steering)?"引导中":"无引导";
         string input=string.IsNullOrEmpty(f.Source)?"旧记录未区分":f.Source;
-        ImGui.TextWrapped($"{f.Mode}路线 · {condition} · {steer}{extra} · 输入 {input} · 重规划 {f.Replans} 次 · {f.Status}");
+        ImGui.TextUnformatted($"{f.Mode}路线 · {condition} · {steer}{extra} · 输入 {input} · 重规划 {f.Replans} 次 · {f.Status}");
         var p=f.Position;
         string floor=f.GroundY is {} y?$"{y:F2}":"未知";
-        ImGui.TextWrapped($"位置  X {p.X:F2}   Y {p.Y:F2}   Z {p.Z:F2}   ·   网格地高 {floor}   ·   实时威胁 {f.Threats}");
+        ImGui.TextUnformatted($"位置  X {p.X:F2}   Y {p.Y:F2}   Z {p.Z:F2}   ·   网格地高 {floor}   ·   实时威胁 {f.Threats}");
         if(f.Landing is {} landing)
-            ImGui.TextWrapped($"预计落点  X {landing.X:F2}   Y {landing.Y:F2}   Z {landing.Z:F2}");
+            ImGui.TextUnformatted($"预计落点  X {landing.X:F2}   Y {landing.Y:F2}   Z {landing.Z:F2}");
         ImGui.TextColored(Muted,"紫线 规划   青线 实际   黄线 引导   红点 异常");
-        ReplayMap(tape,f);
     }
 
     private void ReplayMap(ReplayTape tape,ReplayFrame f)
     {
         var draw=ImGui.GetWindowDrawList();
         var low=ImGui.GetCursorScreenPos();
-        var size=Vector2.Max(new(100,105),ImGui.GetContentRegionAvail());
+        var size=Vector2.Max(Vector2.One,ImGui.GetContentRegionAvail());
         ImGui.InvisibleButton("##replayChart",size);
         if(ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) focusedReplay=!focusedReplay;
         var high=low+size;
@@ -170,7 +170,7 @@ public sealed partial class Plugin
             view.Include(f.Goal);
         }
         var center=view.Center;
-        float scale=view.Scale(size,38);
+        float scale=view.Scale(size,Math.Min(38,size.Y*.4f));
         Vector2 At(Vector3 p)=>low+size*.5f+(RouteView.Flat(p)-center)*scale;
         draw.AddRectFilled(low,high,0xff201d19,5);
         draw.PushClipRect(low,high,true);
@@ -201,7 +201,8 @@ public sealed partial class Plugin
             draw.AddCircle(At(f.Goal),6,0xff92eead,16,2);
             draw.AddCircleFilled(here,6,0xff191919);
             draw.AddCircleFilled(here,4,0xffffffff);
-            draw.AddText(low+new Vector2(9,7),0xffddd9d2,$"北 ↑   每格 {RouteView.Grid(scale):G3} 米");
+            if(size.Y>4*ImGui.GetFontSize())
+                draw.AddText(low+new Vector2(9,7),0xffddd9d2,$"上方为北   每格 {RouteView.Grid(scale):G3} 米");
         }
         finally { draw.PopClipRect(); }
     }

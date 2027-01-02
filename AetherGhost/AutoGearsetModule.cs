@@ -89,7 +89,9 @@ internal sealed unsafe partial class AutoGearsetModule : IDisposable
         if (!armed || disposed) return;
         // UpdateGearset writes what is worn now. A superseded request can never be replayed,
         // even if the player switches back to the same slot (A -> B -> A).
-        Interlocked.Exchange(ref pending, result == 0 && index is >= 0 and < 100
+        // Temporary quest loadouts supersede old requests without queuing a write.
+        var temporary = PluginActionScope.Match(PluginActionScope.QuestGearset, (uint)index) == "Wayfinder";
+        Interlocked.Exchange(ref pending, !temporary && result == 0 && index is >= 0 and < 100
             ? new Request(index, Environment.TickCount64) : null);
     }
 

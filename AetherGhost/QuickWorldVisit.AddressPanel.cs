@@ -89,7 +89,7 @@ internal sealed partial class QuickWorldVisit
 
         ImGui.Separator();
         var requested = DrawAddressLists();
-        ImGui.TextWrapped("优先使用 SPARROW 和游戏内交通。寻路失败或不可用时可改用探路者，按它的费用上限出发。组队或不许付款时不调用探路者。31–60 号位于扩建区。只到门外，不进屋。");
+        ImGui.TextWrapped("优先使用 SPARROW 和游戏内交通。寻路失败或不可用时可改用探路者，按它的费用上限出发。不许付款时不调用探路者。组队时可自行传送，跨服使用游戏菜单。31–60 号位于扩建区。只到门外，不进屋。");
         return start ? address : requested;
     }
 }

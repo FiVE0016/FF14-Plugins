@@ -45,7 +45,7 @@ internal sealed unsafe partial class DockManager
     {
         foreach (var group in config.Groups)
         foreach (var member in group.Members)
-            if (member.WindowId == id || RestoreMatch.WindowKey(member.LiveName).SequenceEqual(RestoreMatch.WindowKey(name)))
+            if ((id != 0 && member.WindowId == id) || RestoreMatch.WindowKey(member.LiveName).SequenceEqual(RestoreMatch.WindowKey(name)))
                 return (group, member);
         return (null, null);
     }
@@ -60,6 +60,8 @@ internal sealed unsafe partial class DockManager
     {
         var rows = new List<InspectedWindow>();
         if (!Ready) return rows;
+        var reborn = HasRebornRadar();
+        var waitingRadar = reborn;
         var windows = ImGui.GetCurrentContext().Windows;
         var screens = Screens();
         ScreenRect[] game = [GameArea()];
@@ -73,8 +75,10 @@ internal sealed unsafe partial class DockManager
             var rootName = nested ? Name(root) : name;
             var (group, member) = Membership(root.ID, rootName);
             string title = name.Split("##", 2, StringSplitOptions.None)[0].Trim();
-            var reason = Exclusion(w);
-            if (reason.Length == 0 && title.Length == 0) reason = "没有可见标题";
+            var liveRadar = reborn && !nested && RadarKey(name);
+            if (liveRadar) waitingRadar = false;
+            var reason = Exclusion(w, liveRadar);
+            if (reason.Length == 0 && title.Length == 0 && !liveRadar) reason = "没有可见标题";
             var location = new ScreenRect(w.Pos.X, w.Pos.Y, w.Size.X, w.Size.Y);
             var inMain = w.Viewport.Handle != null && w.Viewport.Handle->ImGuiViewport.ID == ImGui.GetMainViewport().ID;
             var edge = WindowInspection.Visibility(location, inMain ? game : screens);
@@ -90,6 +94,14 @@ internal sealed unsafe partial class DockManager
             bool hiddenRow = w.Hidden || (group != null && (!group.Open || group.Collapsed || member!.WindowId != group.SelectedMemberId));
             rows.Add(new(w.ID, name, label, owner, kind, location, edge, reason,
                 group == null && Movable(w, name) && edge != VisibilityEdge.Unknown, radar, nested, hiddenRow));
+        }
+        if (waitingRadar)
+        {
+            var (group, _) = Membership(0, BossRadarTabTitle.WindowId);
+            rows.Add(new(0, BossRadarTabTitle.WindowId, "战斗雷达", "BossMod Reborn",
+                group == null ? WindowKind.Available : WindowKind.Managed, default, VisibilityEdge.Unknown,
+                group == null ? RadarWaiting : $"已加入 {group.Title}，等待 BMR 绘制雷达",
+                false, group == null, false, true));
         }
         return rows.OrderByDescending(w => w.Offscreen).ThenBy(w => w.Nested).ThenBy(w => w.Kind)
             .ThenBy(w => w.Owner).ThenBy(w => w.Title).ToList();

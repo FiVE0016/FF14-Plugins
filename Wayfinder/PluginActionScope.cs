@@ -6,6 +6,7 @@ using System.Threading;
 // Named TLS does not flow to a queued task or survive disposal of this frame.
 internal static class PluginActionScope
 {
+    internal const uint QuestGearset = 0x57464753;
     private static readonly LocalDataStoreSlot Slot=Thread.GetNamedDataSlot("FF14.LocalToolkit.FF14.ActionOrigin.v1");
     private static readonly string Owner=typeof(PluginActionScope).Assembly.GetName().Name ?? "";
 

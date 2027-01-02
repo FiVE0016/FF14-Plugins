@@ -47,9 +47,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
     private (uint Id, uint Territory) hub;
     private VisitWorld target;
     private Task? route;
-    private Task? partyStop;
-    private bool mayTeleport;
-    private long stopDeadline;
+    private readonly IPartyList party;
     private GroundLeg? ground;
     private SparrowTravel.Journey? sparrow;
     private readonly Wayfinder.AetheryteTravel crystals;
@@ -82,7 +80,8 @@ internal sealed partial class QuickWorldVisit : IDisposable
         this.data = data;
         toDesk = pi.GetIpcSubscriber<uint, Vector3, float, bool, Dictionary<string, object>, Task>("MappingTheRealm.PathToArea");
         deskGate = new(toDesk);
-        crystals = new(data, objects, client, flags, gui, party);
+        this.party = party;
+        crystals = new(data, objects, client, flags, gui);
         this.log = log;
         worlds = WorldVisitCatalog.Build(data.GetExcelSheet<World>());
         menu = new(gui, objects, player, client, flags, data, evaluator, worlds.Select(w => w.Name).ToHashSet(StringComparer.Ordinal));
@@ -347,21 +346,6 @@ internal sealed partial class QuickWorldVisit : IDisposable
             End(submitted ? "游戏仍可能在排队，请查看原生跨界窗口。" : "行程超时，重新核对路线。");
             return;
         }
-        if (mayTeleport && route is { IsCompleted: false } && crystals.InParty)
-        {
-            if (provider == null || provider != navigation.VisitProvider || !stopGate.Matches(provider) || !Owns())
-            { End("无法核实原跨服路线归属，未重新规划。"); return; }
-            mayTeleport = false;
-            partyStop = stop.InvokeFunc();
-#if JOURNAL
-            JourneyJournal.Note("组队后改用个人交通", "已请求撤销 MTR 路线");
-#endif
-            Observe(partyStop);
-            stopDeadline = now + 30_000;
-            Stage("已组队，正在撤销原路线，随后改用个人交通。");
-            return;
-        }
-        if (partyStop != null && now >= stopDeadline) { End("等待原路线结束超时，未请求传送。"); return; }
         if (now < next) return;
         next = now + 150;
         if (loading || player.ContentId == 0)
@@ -391,19 +375,6 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (residence is { Ready: false } pending && !PrepareMount(pending, now)) return;
         if (residence is { Departure: { } ride } trip)
         { PrepareHouseDeparture(trip, ride, now); return; }
-        if (partyStop != null)
-        {
-            if (!partyStop.IsCompleted || route is not { IsCompleted: true }) return;
-            if (!partyStop.IsCompletedSuccessfully || provider == null || provider != navigation.VisitProvider)
-            { End("停止结果或导航插件已变化，未重新规划。"); return; }
-            if (flags[ConditionFlag.Casting] || flags[ConditionFlag.Occupied] || crystals.ConfirmPending) return;
-#if JOURNAL
-            JourneyJournal.Note("MTR 已撤销", "按个人交通重新规划");
-#endif
-            partyStop = route = null;
-            provider = null;
-            requested = now;
-        }
         if (sparrow != null)
         {
             if (journey == Trip.House && !HouseLegValid())
@@ -590,7 +561,6 @@ internal sealed partial class QuickWorldVisit : IDisposable
         if (client.TerritoryType != hub.Territory && canWalk && navigation.VisitProvider == null &&
             snapshot.Select(NavigationMode.PreferRealm) is NavigationEngine.Navex or NavigationEngine.Vnav)
         {
-            if (crystals.InParty) { End("组队时不发起大水晶传送，当前未找到可用的跨区步行出口。"); return; }
             var fare = prefs.Current.FlagFare;
             var quote = FlagRoute.Direct(crystals.Read(), hub.Territory, default, fare, hub.Id);
             if (quote == null) { End("没有符合费用设置的直达大水晶或可用的跨区步行路线。"); return; }
@@ -633,7 +603,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             ? FlagRoute.Options(FlagRoute.FreeOnly, FlagRoute.Inherit, true)
             : FlagRoute.Options(prefs.Current.FlagFare, FlagRoute.Inherit, false);
         trip["LandAndDismount"] = true;
-        mayTeleport = FlagRoute.ConfigureTeleport(trip, crystals.InParty);
+        var mayTeleport = FlagRoute.ConfigureTeleport(trip, nativeTeleport.Origin != 0);
 #if JOURNAL
         JourneyJournal.Note("请求 MTR 大水晶路线", $"允许传送 {mayTeleport}");
 #endif
@@ -758,7 +728,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
             if (pathfinder.Active) pathfinder.Stop();
             sparrow?.Release();
             ground?.Release();
-            if (partyStop == null && route is { IsCompleted: false } && provider != null && stopGate.Matches(provider) && Owns())
+            if (route is { IsCompleted: false } && provider != null && stopGate.Matches(provider) && Owns())
             {
                 Observe(stop.InvokeFunc());
 #if JOURNAL
@@ -769,8 +739,7 @@ internal sealed partial class QuickWorldVisit : IDisposable
         catch (Exception ex) { log.Warning("[快速跨服] 未尝试全局停止。{Reason}", DiagnosticPrivacy.Error(ex)); }
         sparrow = null;
         ground = null;
-        route = partyStop = null;
-        mayTeleport = false;
+        route = null;
         provider = null;
     }
 

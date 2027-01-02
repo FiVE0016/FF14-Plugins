@@ -1,5 +1,8 @@
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Enums;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -14,6 +17,9 @@ internal sealed unsafe partial class DutyFinderModule
     private Request? captured, pending;
     private nint inputEvent;
     private long lastJoin;
+    private readonly record struct Booking(ulong Owner, FinderDuty Duty, long Since,
+        FinderReceipt Phase = FinderReceipt.Submitted);
+    private Booking? booking;
 
     private static FinderDuty Key(ContentsId id) => new((byte)id.ContentType, id.Id);
 
@@ -60,7 +66,12 @@ internal sealed unsafe partial class DutyFinderModule
         {
             if (inputEvent != args.AtkEvent) return;
             inputEvent = 0;
-            if (!args.PreventOriginalRequested && captured != null) pending = captured;
+            if (!args.PreventOriginalRequested && captured is { } request)
+            {
+                pending = request;
+                log.Information("[任务界面优化] 已识别任务名点击 {Type}/{Id}，等待游戏确认选择。",
+                    request.Duty.Type, request.Duty.Id);
+            }
             captured = null;
             return;
         }
@@ -70,6 +81,8 @@ internal sealed unsafe partial class DutyFinderModule
         var now = Environment.TickCount64;
         if (args.PreventOriginalRequested || args.AtkEventData == 0 || now - lastJoin < 800 ||
             player.ContentId == 0 || !Registration(addon) || DialogOpen()) return;
+        // A new manual list action takes precedence over a pending cleanup.
+        booking = null;
         var click = ((AtkEventData*)args.AtkEventData)->ListItemData;
         var agent = Agent(addon);
         if (click.MouseButtonId != 0 || !Row(addon->DutyList, agent, click.SelectedIndex,
@@ -86,7 +99,8 @@ internal sealed unsafe partial class DutyFinderModule
         var x = (cursor.PositionX - node->ScreenX) / scale.M11 + node->X;
         var y = (cursor.PositionY - node->ScreenY) / scale.M22 + node->Y;
         var hit = renderer->EventNode == null ? 0 : renderer->EventNode->NodeId;
-        if (!DutyFinderDecision.NameClick(click.MouseButtonId, hit, x, y)) return;
+        var compact = node->X == DutyFinderDecision.CompactLeft && shifted.Contains((nint)node);
+        if (!DutyFinderDecision.NameClick(click.MouseButtonId, hit, x, y, compact)) return;
 
         // Leave the native details/selection handler intact. Match its post event
         // before doing anything. No name click means no pending registration.
@@ -99,6 +113,7 @@ internal sealed unsafe partial class DutyFinderModule
         if (disposed || framework.IsFrameworkUnloading) return;
         try
         {
+            ObserveBooking();
             if (window == 0) return;
             if (!Enabled)
             {
@@ -160,12 +175,77 @@ internal sealed unsafe partial class DutyFinderModule
                     // multiplexed bottom-button action, which can also withdraw.
                     pending = null;
                     lastJoin = now;
+                    booking = new(request.Owner, duty, now);
                     log.Information("[任务界面优化] 点击任务名，已核对唯一选择 {Type}/{Id}，请求参加。", duty.Type, duty.Id);
                     addon->FireCallbackInt(5);
                     break;
             }
         }
         catch (Exception ex) { Fail(ex); }
+    }
+
+    // A queue can outlive the window. Retain only the character and content
+    // keys across hides, and never treat a hidden window as a withdrawal.
+    private void ObserveBooking()
+    {
+        if (booking is not { } current) return;
+        if (!prefs.Current.OptimizeDutyFinder || !client.IsLoggedIn || condition[ConditionFlag.LoggingOut] ||
+            condition[ConditionFlag.BoundByDuty] || player.ContentId != current.Owner)
+        {
+            booking = null;
+            return;
+        }
+        if (!Enabled) return;
+        var now = Environment.TickCount64;
+        var state = ContentsFinder.Instance();
+        if (state == null) return;
+        ref var queue = ref state->QueueInfo;
+        var queued = queue.QueueState is ContentsFinderQueueState.Queued or ContentsFinderQueueState.Ready
+            ? DutyFinderDecision.QueueDuty(ref queue) : default;
+        var inQueue = condition[ConditionFlag.InDutyQueue];
+        var phase = DutyFinderDecision.Observe(current.Phase, queue.QueueState, inQueue, current.Duty, queued);
+        if (phase == FinderReceipt.End || phase == FinderReceipt.Submitted && now - current.Since > 30000)
+        {
+            booking = null;
+            return;
+        }
+        if (phase != current.Phase)
+        {
+            booking = current with { Phase = phase, Since = now };
+            if (phase == FinderReceipt.MatchedQueue)
+                log.Information("[任务界面优化] 已确认单项排队 {Type}/{Id}。", current.Duty.Type, current.Duty.Id);
+            return;
+        }
+        if (phase is not (FinderReceipt.Returned or FinderReceipt.Checking) || inQueue ||
+            now - current.Since < 180 || window == 0 || pending != null || captured != null) return;
+
+        var addon = Current();
+        if (!SameWindow(addon) || !Registration(addon) || DialogOpen() || addon->DutyList->LayoutRefreshPending) return;
+        var agent = Agent(addon);
+        if (agent == null || agent->ListChanged) return;
+        var count = agent->SelectedContent.Count;
+        var selected = count == 1 ? Key(agent->SelectedContent[0]) : default;
+        if (phase == FinderReceipt.Checking)
+        {
+            if (count == 0)
+                log.Information("[任务界面优化] 已确认退出排队后原任务勾选清空。");
+            else if (DutyFinderDecision.Leftover(current.Duty, count, selected))
+            {
+                if (now - current.Since < 1500) return;
+                log.Information("[任务界面优化] 原勾选尚未清空，未重复请求。");
+            }
+            booking = null;
+            return;
+        }
+        if (!DutyFinderDecision.Leftover(current.Duty, count, selected))
+        {
+            booking = null;
+            return;
+        }
+        if (!addon->ClearSelectionButton->IsEnabled) return;
+        booking = current with { Phase = FinderReceipt.Checking, Since = now };
+        log.Information("[任务界面优化] 已退出排队，仅解除原任务 {Type}/{Id} 的勾选。", selected.Type, selected.Id);
+        addon->FireCallbackInt(13);
     }
 
     private void Stop(string reason, Request request)

@@ -49,7 +49,7 @@ internal sealed class OfferEvidence
     }
 
     internal static bool Eligible(CatalogQuest expected, CatalogQuest? current, ushort area) =>
-        current is { CanOffer: true, Completed: false, Accepted: false } && current.Id == expected.Id &&
+        current is { CanOffer: true, MarkerConfirmed: true, Completed: false, Accepted: false } && current.Id == expected.Id &&
         area != 0 && current.Territory == area && current.Territory == expected.Territory &&
         current.Issuer != 0 && current.Issuer == expected.Issuer && current.IssuerLevel == expected.IssuerLevel;
 }

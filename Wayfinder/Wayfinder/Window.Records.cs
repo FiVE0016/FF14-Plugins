@@ -10,11 +10,45 @@ public sealed partial class Plugin
     private Vector2 recordsPosition, recordsSize;
     private string[]? displayedRecords;
 
+    private View pageBeforeRecords;
+    private bool ShowingRecords => options.SeparateRecordsWindow ? recordsOpen : open && page == View.Records;
+
+    private string RecordsHint => options.SeparateRecordsWindow
+        ? (alias ? "切换独立执行记录窗口  /wf records" : "切换独立执行记录窗口  /wayfinder records")
+        : ShowingRecords ? "返回之前的页面"
+        : (alias ? "查看执行记录  /wf records" : "查看执行记录  /wayfinder records");
+
+    private void OpenRecordsPage()
+    {
+        if (page != View.Records) pageBeforeRecords = page;
+        page = View.Records;
+        open = true;
+    }
+
     private void ToggleRecords()
     {
+        if (!options.SeparateRecordsWindow)
+        {
+            if (ShowingRecords) page = pageBeforeRecords;
+            else OpenRecordsPage();
+            return;
+        }
+
         recordsOpen = !recordsOpen;
         focusRecords = recordsOpen;
         if (!recordsOpen) RestoreRecords();
+    }
+
+    private void SetSeparateRecordsWindow(bool separate)
+    {
+        if (options.SeparateRecordsWindow == separate) return;
+        var updated = options.Copy();
+        updated.SeparateRecordsWindow = separate;
+        // Only the presentation changes. Never reset a running quest or its event history.
+        if (!Persist(updated)) return;
+        if (page == View.Records) page = pageBeforeRecords;
+        recordsOpen = focusRecords = false;
+        RestoreRecords();
     }
 
     private void RestoreRecords()

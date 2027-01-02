@@ -10,22 +10,32 @@ internal sealed class QuestSeries
     private readonly Dictionary<uint, (uint Chapter, string Name)> chapters = [];
     private readonly HashSet<(uint, uint)> adjacent = [];
 
-    private readonly Dictionary<uint, uint[]> junctions = [];
+    private sealed record Additional(uint[] Quests, ushort[] Links, bool Any, bool Unknown);
+    private readonly Dictionary<uint, Additional> conditions = [];
+    internal ushort[] UnlockLinks { get; }
 
     internal QuestSeries(IEnumerable<QuestRedo> data, ExcelSheet<QuestRedoChapterUI> names,
         IEnumerable<QuestAcceptAdditionCondition> conditions, ExcelSheet<Quest> quests)
     {
-        // Some role and crafting finales have five required storylines, but
-        // the regular prerequisite array only has room for three. Restrict
-        // this to verified all-of junctions, not unlock flags or city variants.
+        // The three slots share the client unlock-link namespace. Values
+        // above 0x10000 are quests. Unknown1 is not a presence bit: ordinary
+        // story gates on crafts, hunts and jobs usually have both bits clear.
         foreach (var extra in conditions)
         {
-            if (!extra.Unknown1 || extra.Unknown2 || quests.GetRowOrDefault(extra.RowId) is not { } quest ||
-                quest.PreviousQuestJoin == 2 || quest.PreviousQuest.Count(link => link.RowId != 0) != 3) continue;
-            uint[] ids = [extra.Requirement0.RowId, extra.Requirement1.RowId, extra.Unknown0];
-            if (ids.All(id => id == 0 || id > 0x10000 && quests.GetRowOrDefault(id) != null))
-                junctions[extra.RowId] = ids.Where(id => id != 0).ToArray();
+            if (quests.GetRowOrDefault(extra.RowId) is not { } quest) continue;
+            uint[] values = [extra.Requirement0.RowId, extra.Requirement1.RowId, extra.Unknown0];
+            var ids = values.Where(id => id is > 0x10000 and <= 0x1ffff &&
+                quests.GetRowOrDefault(id) != null).Distinct().ToArray();
+            var links = values.Where(id => id is > 0 and <= ushort.MaxValue).Select(id => (ushort)id).Distinct().ToArray();
+            bool unknown = values.Any(id => id > ushort.MaxValue && !ids.Contains(id));
+            // The CN city variant repeats the same three alternatives as the
+            // main sheet. Never fold those alternatives into an all-of gate.
+            if (extra.Unknown2 && quest.PreviousQuestJoin == 2 && !unknown && links.Length == 0 &&
+                ids.ToHashSet().SetEquals(quest.PreviousQuest.Select(p => p.RowId).Where(id => id != 0))) continue;
+            if (ids.Length == 0 && links.Length == 0 && !unknown) continue;
+            this.conditions[extra.RowId] = new(ids, links, extra.Unknown2, unknown);
         }
+        UnlockLinks = this.conditions.Values.SelectMany(g => g.Links).Distinct().ToArray();
         foreach (var row in data)
         {
             var chapter = row.Chapter.RowId;
@@ -43,10 +53,46 @@ internal sealed class QuestSeries
         }
     }
 
-    internal bool Requires(uint quest, uint source) =>
-        junctions.TryGetValue(quest, out var extra) && extra.Contains(source);
-    internal bool Ready(uint quest, HashSet<uint> done) =>
-        !junctions.TryGetValue(quest, out var extra) || extra.All(done.Contains);
+    internal ReadOnlySpan<uint> Requirements(uint quest) => conditions.GetValueOrDefault(quest)?.Quests;
+    internal bool Alternatives(uint quest) => conditions.GetValueOrDefault(quest)?.Any == true;
+    internal bool Requires(uint quest, uint source) => Requirements(quest).Contains(source);
+    internal bool HasUnlockCondition(uint quest) =>
+        conditions.GetValueOrDefault(quest) is { Links.Length: > 0 } or { Unknown: true };
+    internal bool NewlySatisfied(uint quest, uint source, HashSet<uint> done) =>
+        conditions.TryGetValue(quest, out var extra) && extra.Quests.Contains(source) &&
+        (!extra.Any || !extra.Quests.Any(id => id != source && done.Contains(id)));
+
+    // Unlock flags and quest completions are read from the same character
+    // snapshot. A small unlock id must never become a quest navigation target.
+    internal bool Ready(uint quest, HashSet<uint> done)
+    {
+        if (!conditions.TryGetValue(quest, out var group) || group.Quests.Length == 0) return true;
+        return group.Any ? group.Quests.Any(done.Contains) : group.Quests.All(done.Contains);
+    }
+
+    internal (bool Pending, string Reason)? CheckLinks(uint quest, Dictionary<ushort, bool>? links)
+    {
+        if (!conditions.TryGetValue(quest, out var group)) return null;
+        if (group.Unknown || group.Any && group.Links.Length != 0)
+            return (true, "待确认额外解锁条件");
+        string? unknown = null;
+        foreach (var id in group.Links)
+        {
+            var name = id switch
+            {
+                17 => "骑乘功能", 226 => "天之御柱探索进度",
+                509 => "新月岛记录「圆顶城塞」", 510 => "新月岛记录「幻境滩」",
+                511 => "新月岛记录「岩窟后街」", 512 => "新月岛记录「禁忌废都」",
+                513 => "新月岛记录「阶梯殿堂」", 566 => "朝圣交错路探索进度",
+                639 => "新月岛探索进度", _ => $"解锁条件 #{id}",
+            };
+            if (links == null || !links.TryGetValue(id, out var unlocked))
+                unknown ??= $"待确认{name}";
+            else if (!unlocked) return (false, $"尚未解锁{name}");
+        }
+        return unknown == null ? null : (true, unknown);
+    }
+
     internal string Name(uint quest) => chapters.GetValueOrDefault(quest).Name ?? "";
     internal int Order(uint prior, uint next)
     {

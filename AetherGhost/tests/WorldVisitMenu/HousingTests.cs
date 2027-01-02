@@ -38,6 +38,7 @@ internal static class HousingTests
             var nodes = HousingNetwork.Nodes(api, d.Zone);
             check(nodes.Length == (d.Zone == 979 ? 18 : 16), "住宅区分区传送网");
             CheckList(game, nodes, check);
+            CheckFlags(api, nodes, world.Id, check);
             for (var i = 1; i <= 60; ++i)
             {
                 var ward = (i - 1) % 30 + 1;
@@ -112,6 +113,63 @@ internal static class HousingTests
         AetheryteId = n.Id, TerritoryTypeId = (ushort)n.Zone, PlaceNameId = (ushort)n.Place,
         PlaceNameId2 = (ushort)n.Place, IsCurrent = marked
     };
+
+    private static void CheckFlags(IDataManager api, HousingNetwork.Node[] nodes, uint world, System.Action<bool, string> check)
+    {
+        static Vector2 XZ(Vector3 p) => new(p.X, p.Z);
+        var zone = nodes[0].Zone;
+        var plots = api.GetSubrowExcelSheet<HousingMapMarkerInfo>().GetRow(zone);
+        foreach (var division in new[] { 1, 2 })
+        {
+            var other = 3 - division;
+            var map = plots[(ushort)((division - 1) * 30)].Map.RowId;
+            var opposite = plots[(ushort)((other - 1) * 30)].Map.RowId;
+            var local = nodes.Where(n => n.Division == division).ToArray();
+            var streets = Enumerable.Range((division - 1) * 30 + 1, 30).Select(i => HousingPlots.Street(api, zone, i)!.Value);
+            var here = streets.MaxBy(p => local.Min(n => Vector3.DistanceSquared(n.Position, p)));
+            var start = local.OrderBy(n => Vector3.DistanceSquared(n.Position, here)).ThenBy(n => n.Id).First();
+            HousingNetwork.FlagHop? Plan(Vector3 p, uint pinMap, Vector2 pin, int ward = 27) =>
+                HousingNetwork.FindFlag(api, 12, world, zone, ward, division, map, p, pinMap, pin);
+            foreach (var dest in nodes.Where(n => n.Division == other))
+            {
+                var pin = XZ(dest.Arrival);
+                var hop = Plan(here, opposite, pin) ?? throw new InvalidOperationException("无法规划至 " + dest.Name);
+                check(hop.Cross && hop.From == start && hop.To == dest && hop.Map == opposite &&
+                    hop.Ward == 27 && hop.Approach > 35 && hop.Remaining == 0 &&
+                    Plan(here, map, pin) == (hop with { FlagMap = map }) &&
+                    Plan(start.Position, opposite, pin) == (hop with { Approach = 0 }),
+                    "五住宅区双向跨分区，远端起点未加载、保留出发地图的旗标仍按唯一世界坐标规划");
+                check(hop.Matches(12, world, zone, 27, division, map) &&
+                    !hop.Matches(13, world, zone, 27, division, map) &&
+                    !hop.Matches(12, world + 1, zone, 27, division, map) &&
+                    !hop.Matches(12, world, zone, 28, division, map) &&
+                    !hop.Matches(12, world, zone, 27, other, opposite) &&
+                    !hop.Matches(12, world, zone, 27, division, opposite),
+                    "旗标中转锁定角色、世界、小区、出发分区和地图");
+                check(HousingNetwork.Index([Row(dest), Row(start)], 1, hop.From, hop.To, out _) == 0 &&
+                    HousingNetwork.Index([Row(start), Row(dest) with { IsUnusable = true }], 0, hop.From, hop.To, out _) < 0 &&
+                    HousingNetwork.Arrived(hop.From, hop.To, other, dest.Arrival) &&
+                    !HousingNetwork.Arrived(hop.From, hop.To, division, dest.Arrival) &&
+                    !HousingNetwork.Arrived(hop.From, hop.To, other, start.Position),
+                    "旗标使用真实住宅菜单行序，拒绝不可用站，落地同时核分区及落点");
+            }
+            foreach (var dest in local)
+            {
+                var far = local.MaxBy(n => Vector3.DistanceSquared(n.Position, dest.Arrival));
+                var pin = XZ(dest.Arrival);
+                check(Plan(far.Position, map, pin) is { Cross: false } hop && hop.From == far && hop.To == dest &&
+                    Plan(dest.Position, map, pin) == null && Plan(dest.Arrival, map, pin) == null,
+                    "本区按进站与出站位置选点，近处或同站不绕行");
+            }
+            var target = XZ(nodes.First(n => n.Division == other).Arrival);
+            check(Plan(here, opposite, target, 0) == null && Plan(here, opposite, target, 31) == null &&
+                Plan(here, 0, target) == null && Plan(here, uint.MaxValue, target) == null &&
+                Plan(here, opposite, XZ(start.Position)) == null &&
+                Plan(here, map, new(-340, -340)) == null && Plan(here, map, new(float.NaN, 0)) == null &&
+                Plan(here, map, new(-1800, -1800)) == null && Plan(new(float.NaN, 0, 0), opposite, target) == null,
+                "不猜区号，不接受地图冲突、覆盖重叠、越界或无效坐标");
+        }
+    }
 
     private static void CheckList(GameData game, HousingNetwork.Node[] nodes, System.Action<bool, string> check)
     {

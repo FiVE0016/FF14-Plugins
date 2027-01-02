@@ -25,8 +25,100 @@ internal static class EntryChecks
         }
     }
 
+    // Two water sheets still exist above and below a sloping submerged bank.
+    // Reproduce the two residual foot heights from the observed shallow approach.
+    private sealed class Shallows(float deepAt,bool bottomVisible=true): IProbe
+    {
+        public bool Rail,Missing;
+        public bool Support(Vector3 p,float depth,out Vector3? hit,out bool water)
+        {
+            water=p.X>=.68f;
+            float ground=p.X<.32f?.74f:-.6f;
+            float bed=p.X<2.25f?.37f:.16f;
+            float y=!water?ground:p.Y>=.6f?.60f:0;
+            if(water && bottomVisible && p.X<deepAt && p.Y<.6f && p.Y>=bed)
+            { water=false; y=bed; }
+            hit=p.Y>=y && p.Y-depth<=y ? p with {Y=y} : null;
+            return !Missing;
+        }
+        public bool Cast(Vector3 p,Vector3 dir,float length,out Vector3? hit)
+        {
+            hit=Rail && p.X<2.2f && p.X+dir.X*length>=2.2f?p:null;
+            return !Missing;
+        }
+    }
+    private sealed class NearThreat(float edge): IRisk
+    {
+        public float Cost(Vector3 from,Vector3 to)=>to.X>edge?1:0;
+    }
+
+    private static void CheckShallows(Action<bool,string> check)
+    {
+        var waterline=new Vector3(0,.74f,0);
+        var direction=Vector3.UnitX;
+        var probe=new Shallows(3);
+        var dry=new Terrain(probe);
+        check(dry.EntryLane(waterline,direction,direction,new(),out var target) &&
+            target.X>3 && target.X<3.73f,"paired sheets over a shallow bank require a deeper receiving point");
+        probe.Rail=true;
+        check(!dry.EntryLane(waterline,direction,direction,new(),out _) &&
+            !new Terrain(new Shallows(9)).EntryLane(waterline,direction,direction,new(),out _),
+            "a rail in the extended lane or an unbounded shallow bank prevents entry");
+
+        var free=ThreatMap.Empty;
+        var goal=direction*12;
+        RouteSession Approach(Shallows source,out long now)
+        {
+            var leg=new RouteSession(new Terrain(source),waterline,goal,.5f,TravelMode.Ground,free,0)
+                {AllowWaterEntry=true};
+            now=300;
+            for(int i=0;i<180 && leg.State==Phase.Active && !leg.EnteringWater;i++)
+                leg.Tick(waterline,free,now+=16);
+            return leg;
+        }
+
+        var scene=new Shallows(3,false);
+        var route=Approach(scene,out long at);
+        check(route.Aim is {Y:0,X:>1 and <2} && route.EnteringWater,"a prechecked swim leg reaches its first guide");
+        var first=route.Aim!.Value;
+        route.Tick(first with {Y=.37f},free,at+400);
+        check(route.Aim is {} a && a.X>first.X+.65f && route.Replans==0 && route.EnteringWater,
+            "first shallow guide advances along the checked water route while still standing");
+        var second=route.Aim!.Value;
+        route.Tick(second with {Y=.16f},free,at+700);
+        check(route.Aim is {} b && b.X>second.X+.65f && route.EnteringWater,
+            "another partially submerged stride does not claim swimming or arrival");
+        var actual=route.Aim!.Value;
+        route.Refresh(actual,free,at+760,new WaterSurface(new Terrain(scene),0));
+        for(int i=0;i<80 && route.Aim==null;i++) route.Tick(actual,free,at+800+i*16);
+        check(!route.EnteringWater && route.Aim is {} ahead && ahead.X>actual.X && route.Goal==goal,
+            "observed swimming resumes toward the goal rather than returning to the first shallow guide");
+        var bounded=Approach(scene,out long initial);
+        var origin=bounded.Aim!.Value;
+        for(int i=1;i<=4 && bounded.EnteringWater;i++)
+        {
+            var current=bounded.Aim!.Value;
+            bounded.Tick(current with {Y=.16f},free,initial+i*300);
+            if(bounded.Aim is {} moved) check(moved.X-origin.X<=2.161f,"shallow guidance stays within its short budget");
+        }
+        check(!bounded.EnteringWater && bounded.Aim==null && bounded.Replans==1,
+            "continued grounding cannot extend the water approach indefinitely");
+        foreach(string cause in new[]{"wall","missing","risk","timeout","forbidden"})
+        {
+            var hazard=new Shallows(3,false);
+            var trial=Approach(hazard,out long time);
+            var pad=trial.Aim!.Value;
+            hazard.Rail=cause=="wall";
+            hazard.Missing=cause=="missing";
+            trial.AllowWaterEntry=cause!="forbidden";
+            trial.Tick(pad with {Y=.37f},cause=="risk"?new NearThreat(pad.X+.1f):free,time+(cause=="timeout"?4200:400));
+            check(!trial.EnteringWater && trial.Aim==null && trial.Replans==1,"stop shallow extension on "+cause);
+        }
+    }
+
     internal static void Run(Action<bool,string> check,string[] files)
     {
+        CheckShallows(check);
         foreach(float height in new[]{3.07f,4.45f})
         {
             var lip=Vector3.UnitY*height;

@@ -42,8 +42,9 @@ internal static partial class Program
         foreach (var movies in new[] { false, true })
         {
             var offer = Playback(true, autoOffer, skipOffer, advance, rapid, movies);
-            Check(offer == (skipOffer ? (advance, rapid, movies, advance && !rapid) : (autoOffer, false, false, autoOffer)),
-                "接取时跳过优先，否则按独立开关正常阅读或手动");
+            Check(offer == (skipOffer ? (advance, rapid, movies, advance && !rapid) :
+                (autoOffer, rapid, false, autoOffer && !rapid)),
+                "所有任务的快速翻页优先，普通接取仍独立控制阅读与动画");
             Check(Playback(false, autoOffer, skipOffer, advance, rapid, movies) == (advance, rapid, movies, advance && !rapid),
                 "接取结束不改变后续任务的对话或动画设置");
         }
@@ -383,6 +384,24 @@ internal static partial class Program
         var quest = new CatalogQuest(0x10001, "示例", 22, 1, 1, "发放人", default, false, false, false, true, "", "");
         var issuer = new Objective(1, 2, "发放人", 22, default, GoalKind.Talk, 100, "");
         var first = new OfferSession(quest, issuer, 1000);
+        var fast = new OfferSession(quest, issuer, 1000);
+        Check(!fast.Ready("talk", 17, 2000, true) && !fast.Ready("talk", 17, 2109, true) &&
+            fast.Ready("talk", 17, 2110, true), "接取发放人的快速对白不等待普通菜单的稳定时间");
+        fast.Sent(OfferAction.Advanced, 17, 2110);
+        Check(!fast.Ready("talk", 17, 2800, true) && !fast.Ready("menu", 18, 3000, true) &&
+            !fast.Ready("menu", 18, 3200, true) && fast.Ready("menu", 18, 3450, true),
+            "快速接取不重复本页，不加速选单");
+        Check(RapidTaskPage(true, 71005, false) && RapidTaskPage(true, 0, true) &&
+            !RapidTaskPage(true, 0, false) && !RapidTaskPage(true, uint.MaxValue, true) &&
+            !RapidTaskPage(false, 71005, true) && !RapidTaskPage(true, 327904, false),
+            "任务和已核实解锁对话可以快速翻页，不代点其他交互");
+        var quick = new FreeDialogue();
+        Check(!quick.Ready("Talk", 22, 2000, longPage, null, true) &&
+            quick.Ready("Talk", 22, 2110, longPage, null, true) &&
+            !quick.Ready("Talk", 22, 5200, longPage, null, true) &&
+            !quick.Ready("SelectString", 25, 6000, 850, null, true) &&
+            !quick.Ready("SelectString", 25, 6400, 850, null, true),
+            "手动开启任务的快速翻页不绕过答题等待或重发同页");
         var clock = new OfferReading();
         Check(!clock.Ready(first, 31, 30000, longPage) && !clock.Ready(first, 31, 45999, longPage) &&
             clock.Ready(first, 31, 46000, longPage), "接取前等待 NPC 出现的时间不计入本页阅读");

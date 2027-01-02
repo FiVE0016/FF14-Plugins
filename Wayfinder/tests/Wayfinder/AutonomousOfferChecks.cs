@@ -11,7 +11,7 @@ internal static partial class Program
               !OfferEvidence.Rejected(OfferObstacle.Silent, true, false),
             "发放人普通对白、无任务行和无标记占用不反复重开，提交回执和临时无响应仍可复核");
         var entry = new CatalogQuest(70001, "测试接取", 42, 1, 1000010, "测试对象",
-            new(4, 6, 7), false, false, false, true, "", "") { IssuerLevel = 810 };
+            new(4, 6, 7), false, false, false, true, "", "") { IssuerLevel = 810, MarkerConfirmed = true };
         var issuer = new Objective(entry.Issuer, 4, entry.IssuerName, entry.Territory,
             entry.Position, GoalKind.Talk, 90, "");
         var session = new OfferSession(entry, issuer, 0);
@@ -70,6 +70,7 @@ internal static partial class Program
                   .All(issue => OfferEvidence.Choose(issue, true, true, 2, 1) == OfferRemedy.None),
             "提交、冲突、接取窗与忙碌均不再次打开菜单");
         Check(OfferEvidence.Eligible(entry, entry, entry.Territory) &&
+              !OfferEvidence.Eligible(entry, entry with { MarkerConfirmed = false }, entry.Territory) &&
               !OfferEvidence.Eligible(entry, entry with { CanOffer = false }, entry.Territory) &&
               !OfferEvidence.Eligible(entry, entry with { IssuerLevel = 99 }, entry.Territory) &&
               !OfferEvidence.Eligible(entry, entry with { Accepted = true }, entry.Territory) &&

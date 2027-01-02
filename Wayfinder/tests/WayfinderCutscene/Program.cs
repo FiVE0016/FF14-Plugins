@@ -24,6 +24,64 @@ Check(CutsceneGate.Yes("前往下一张地图？", yes, no) < 0, "其他对话�
 Check(CutsceneGate.Yes(question + "另外付费？", yes, no) < 0, "拼接内容");
 Check(CutsceneGate.Yes(sheet.GetRow(5882).Text.ToString(), yes, no) < 0, "其他动画");
 var quest = 68552u;
+// CN CustomTalk unlocks hand off from a submitted menu to a movie with
+// no journal quest. Both event fields can be zero at that transition.
+foreach (var (evt, area, actor, finder) in new (uint, uint, uint, uint)[]
+    { (721793,1185,1048548,1017), (721793,1185,1048548,1077), (721747,1186,1050467,1069) })
+{
+    var instances = game.Excel.GetSheet<InstanceContent>();
+    var table = new DutyUnlockCatalog(game.Excel.GetSheet<OpenContent>(), id => instances.GetRowOrDefault(id));
+    var item = table.For(game.Excel.GetSheet<CustomTalk>().GetRow(evt)).Single(c => c.Finder == finder);
+    var run = new DutyUnlockRun();
+    var owner = new DutyUnlockRun.Key(123, area, 321, actor, evt);
+    var sceneGate = new CutsceneGate();
+    var clip = new MovieKey(evt, -1, 0, 61);
+    Check(run.Begin(owner, item, true, 1000) && !run.Story.Valid &&
+        !sceneGate.TryRequest(clip, true, 1000) && !sceneGate.TryRequest(clip, true, 1800, run.Story),
+        "候选或未提交的解锁不能跳过动画");
+    run.Submitted();
+    var ticket = run.Story;
+    Check(ticket.Valid && ticket.Instance == item.Instance && ticket.Owner == owner &&
+        CutsceneGate.DutySource(ticket, evt, 0) == MovieSource.Duty &&
+        CutsceneGate.DutySource(ticket, 0, 0) == MovieSource.Duty &&
+        CutsceneGate.Source(evt, 0, 0, true, true) == MovieSource.Conflict,
+        "解锁菜单到 0/0 过场，保留对应实例且不伪装为普通任务");
+    Check(CutsceneGate.DutySource(ticket, 0, 70540) == MovieSource.Conflict &&
+        CutsceneGate.DutySource(ticket, evt + 1, 0) == MovieSource.Conflict &&
+        CutsceneGate.DutySource(ticket with { Instance = 0 }, 0, 0) == MovieSource.Conflict &&
+        !(ticket with { Owner = owner with { Actor = 0 } }).Valid &&
+        !(ticket with { Owner = owner with { Player = 0 } }).Valid &&
+        !(ticket with { Owner = owner with { Area = 0 } }).Valid &&
+        !(ticket with { Owner = owner with { Event = quest } }).Valid,
+        "冲突事件、无主人或非解锁事件拒绝跳过");
+    Check(CutsceneGate.Permitted(MovieSource.Duty, false) &&
+        !CutsceneGate.Permitted(MovieSource.Duty, true) && !CutsceneGate.TrustedDialog(MovieSource.Duty, false),
+        "解锁动画只能处理原生跳过，不能接管通用剧情对话");
+    Check(!sceneGate.TryRequest(clip, false, 2000, ticket) &&
+        !sceneGate.TryRequest(clip with { Callback = 0 }, true, 2500, ticket) &&
+        !sceneGate.TryRequest(clip with { Quest = evt + 1 }, true, 2900, ticket) &&
+        !sceneGate.TryRequest(clip, true, 3000, ticket) && !sceneGate.TryRequest(clip, true, 3349, ticket) &&
+        sceneGate.TryRequest(clip, true, 3350, ticket) && !sceneGate.TryRequest(clip, true, 3800, ticket),
+        "原生跳过入口稳定后仅请求一次");
+    Check(!sceneGate.Match(evt, -1, 62, 31, 31, 0) && !sceneGate.Match(evt, -1, 61, 32, 31, 0) &&
+        !sceneGate.TryAnswer(evt, -1, 61, 31, 31, 0, 3900) &&
+        sceneGate.TryAnswer(evt, -1, 61, 31, 31, 0, 4250) &&
+        !sceneGate.TryAnswer(evt, -1, 61, 31, 31, 0, 4700) && run.Pending == item,
+        "确认跳过仍等待副本回执，不代答其他窗口");
+    Check(run.Observe(item.Instance, true, 5000) && run.Story == ticket && run.Pending == default &&
+        !run.Reopen(true, 6100) && !run.Reopen(false, 6200) && run.Reopen(false, 7300) && !run.Story.Valid,
+        "回执先于动画结束时保持本次绑定，重新交互前撤销");
+    sceneGate.Reset();
+    sceneGate.YieldPrompt(evt, -1, 0);
+    Check(!sceneGate.TryRequest(clip, true, 7400, ticket) && !sceneGate.TryRequest(clip, true, 8200, ticket),
+        "玩家手动打开的跳过提示不接管");
+    run.Reset();
+    run.Begin(owner, item, false, 9000);
+    run.Submitted();
+    run.Reset();
+    Check(!run.Story.Valid && !run.Active && !run.Reopen(false, 12000), "停止后不得重新请求跳过或重开");
+}
+
 Check(CutsceneGate.Owns(quest, quest, 0) && CutsceneGate.Owns(quest, 0, quest), "任务事件");
 Check(!CutsceneGate.Owns(quest, quest, quest + 1) && !CutsceneGate.Owns(quest, quest + 1, quest), "冲突任务");
 Check(!CutsceneGate.Owns(quest, 0, 0) && !CutsceneGate.Owns(0, 0, 0), "未知任务");

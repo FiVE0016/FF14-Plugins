@@ -29,24 +29,29 @@ internal sealed unsafe partial class QuestCatalog
         bool hasChapter = false;
         bool Eligible(CatalogQuest item, Quest row) =>
             !item.Completed && !item.Repeatable && skip?.Contains(item.Id) != true &&
-            item.Accepted == active.ContainsKey(item.Id) && (item.Accepted || item.OfferCandidate) &&
+            item.Accepted == active.ContainsKey(item.Id) &&
+            (item.Accepted || item.CanOffer || item.PendingOffer &&
+                CollectionFor(row) == null && series?.HasUnlockCondition(item.Id) != true) &&
             item.Issuer != 0 && item.Territory != 0 && item.Position != default && Expedition.Valid(item.Position) &&
-            Prerequisites(row, finished, active);
+            (item.Accepted || item.MarkerConfirmed || Prerequisites(row, finished, active) &&
+                series?.Ready(item.Id, finished) != false);
+        bool MissingRequired(Quest row) =>
+            row.PreviousQuestJoin != 2 && !Prerequisites(row, finished, active) ||
+            series != null && !series.Alternatives(row.RowId) && !series.Ready(row.RowId, finished);
         foreach (var item in snapshot)
         {
             if (item.Completed || item.Repeatable || skip?.Contains(item.Id) == true ||
                 !source.TryGetValue(item.Id, out var candidate)) continue;
             var row = candidate.Row;
-            if (series != null && !series.Ready(item.Id, finished)) continue;
             if (!CompletionEdge(row, completedId, finished, active) &&
-                series?.Requires(item.Id, completedId) != true) continue;
+                series?.NewlySatisfied(item.Id, completedId, finished) != true) continue;
             var rank = Series(prior.Row, row, series);
             if (rank == 0) continue;
             // A newly unlocked side activity must not replace a locked main
             // story step in the same journal category.
             if (rank >= 100) hasChapter = true;
             if (Eligible(item, row)) choices.Add((item, rank));
-            else if (row.PreviousQuestJoin != 2 && !Prerequisites(row, finished, active)) pending.Enqueue(row);
+            else if (item.Status == QuestStatus.Prerequisite && MissingRequired(row)) pending.Enqueue(row);
         }
 
         // A split storyline can require B + C before D. After finishing B,
@@ -55,9 +60,18 @@ internal sealed unsafe partial class QuestCatalog
         var visited = new HashSet<uint>();
         while (pending.TryDequeue(out var merge))
         {
-            foreach (var link in merge.PreviousQuest)
+            var required = new List<uint>();
+            if (merge.PreviousQuestJoin != 2)
+                for (var i = 0; i < merge.PreviousQuest.Count; i++)
+                {
+                    var id = merge.PreviousQuest[i].RowId;
+                    if (i == 0 && merge.Unknown7 != 0 && active.GetValueOrDefault(id) >= merge.Unknown7) continue;
+                    required.Add(id);
+                }
+            if (series != null && !series.Alternatives(merge.RowId))
+                foreach (var extra in series.Requirements(merge.RowId)) required.Add(extra);
+            foreach (var id in required)
             {
-                var id = link.RowId;
                 if (id == 0 || finished.Contains(id) || !visited.Add(id) || skip?.Contains(id) == true ||
                     !rows.TryGetValue(id, out var item) || item.Repeatable || !source.TryGetValue(id, out var step))
                     continue;
@@ -67,7 +81,7 @@ internal sealed unsafe partial class QuestCatalog
                     row.ClassJobCategory0.RowId != prior.Row.ClassJobCategory0.RowId ||
                     row.QuestLock.Any(l => l.RowId != 0)) continue;
                 if (Eligible(item, row)) choices.Add((item, 1));
-                else if (row.PreviousQuestJoin != 2 && !Prerequisites(row, finished, active)) pending.Enqueue(row);
+                else if (item.Status == QuestStatus.Prerequisite && MissingRequired(row)) pending.Enqueue(row);
             }
         }
 
@@ -78,6 +92,7 @@ internal sealed unsafe partial class QuestCatalog
             source[id].Row.QuestLock.Any(l => l.RowId == c.Quest.Id) ||
             source[c.Quest.Id].Row.QuestLock.Any(l => l.RowId == id)));
         var best = choices.OrderByDescending(c => c.Rank).ThenByDescending(c => c.Quest.Accepted)
+            .ThenByDescending(c => c.Quest.MarkerConfirmed)
             .ThenByDescending(c => c.Quest.CanOffer)
             .ThenByDescending(c => c.Quest.Issuer == prior.Row.TargetEnd.RowId)
             .ThenBy(c => c.Quest.Territory == current ? Vector3.DistanceSquared(player, c.Quest.Position) : float.MaxValue)

@@ -130,10 +130,11 @@ internal sealed partial class WindowManagerModule
                     VisibilityEdge.Unknown => "位置未知",
                     _ => "屏幕内",
                 };
-                ImGui.TextUnformatted($"{status}   ({r.X:F0}, {r.Y:F0})   {r.Width:F0} × {r.Height:F0}   {w.Reason}");
+                ImGui.TextUnformatted(w.Id == 0 ? w.Reason :
+                    $"{status}   ({r.X:F0}, {r.Y:F0})   {r.Width:F0} × {r.Height:F0}   {w.Reason}");
             }
             finally { ImGui.PopTextWrapPos(); }
-            if (!w.Hidden || w.Kind == WindowKind.Managed)
+            if (w.Id != 0 && (!w.Hidden || w.Kind == WindowKind.Managed))
             {
                 if (ImGui.SmallButton(w.Kind == WindowKind.Managed ? "转到标签" : "定位"))
                 {
@@ -150,11 +151,11 @@ internal sealed partial class WindowManagerModule
                         nextInspection = 0;
                     }
                 }
-                if (w.Kind == WindowKind.Available)
-                {
-                    ImGui.SameLine();
-                    if (ImGui.SmallButton("新建组合")) manager!.Import(w.Id);
-                }
+            }
+            if (w.Kind == WindowKind.Available && (!w.Hidden || w.IsRadar))
+            {
+                if (!w.Hidden) ImGui.SameLine();
+                if (ImGui.SmallButton("新建组合")) manager!.Import(w.Id);
             }
             if (w.IsRadar)
             {

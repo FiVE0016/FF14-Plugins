@@ -88,14 +88,14 @@ public sealed partial class Plugin
             pathfinderRetry is { } prior && now < prior.Until && key == prior.Scope &&
             Expedition.Same(prior.Target, goal)) return false;
         if (!WayRoute.Pathfinder(remote, distance,
-                remote && options.CrossZones && CurrentFares.Tickets && !PartyTravel,
+                remote && options.CrossZones && CurrentFares.Tickets,
                 !options.Mount && (ride.Mounted || ride.MayMount), !options.Flight && ride.MayFly,
                 options.Mount, options.Flight, WayRoute.PathfinderPrecision(goal)) ||
             data.GetExcelSheet<TerritoryType>().GetRowOrDefault(goal.Territory) is not
                 { IsPvpZone: false, ContentFinderCondition.RowId: 0 }) return false;
         if (dialog.ReadInput() != QuestInteraction.InputState.Clear || !nav.FreeForInteraction(now))
             return WaitForProvider();
-        if (remote && !BeginRemote(goal, CurrentFares, false, now)) return false;
+        if (remote && !BeginRemote(goal, CurrentFares, now)) return false;
 
         var result = nav.Pathfinder.GoTo(goal.Territory, point);
         if (result == PathfinderResult.None) return false;
@@ -240,7 +240,7 @@ public sealed partial class Plugin
         }
         if (actor == null || observed == TravelState.Waiting) trip.Aim.Progress = default;
         if (actor == null) return;
-        if (trip.CrossZone && (PartyTravel || !options.CrossZones || !CurrentFares.Tickets) ||
+        if (trip.CrossZone && (!options.CrossZones || !CurrentFares.Tickets) ||
             Unsafe(false, travelling: true, allowMovie: true) != null)
         {
             Recover("探路者行程条件变化，已让出控制。", failure: false, interruptedRoute: true);
