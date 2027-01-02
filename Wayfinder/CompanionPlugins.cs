@@ -38,13 +38,13 @@ internal static class CompanionPlugins
 
             Heading("本系列插件");
             Entry("WAYFINDER", "接着任务日志里的进度带路，处理对话、交付和领奖，串联同一区域的任务。",
-                "https://github.com/FiVE0016/FF14-Wayfinder");
+                "https://github.com/FiVE0016/FF14-Plugins/tree/main/Wayfinder");
             Entry("AETHER GHOST", "把常用插件窗口合成一组页签，点屏幕角落的三角形收起或展开。还能排查功能冲突、回看故障。",
-                "https://github.com/FiVE0016/FF14-AetherGhost");
+                "https://github.com/FiVE0016/FF14-Plugins/tree/main/AetherGhost");
             Entry("DREDGEN", "在 PvP 中查看战术地图、追踪资源，赛后按场次复盘或导出匿名战报。",
-                "https://github.com/FiVE0016/FF14-Dredgen");
+                "https://github.com/FiVE0016/FF14-Plugins/tree/main/Dredgen");
             Entry("SPARROW", "按旗标或选中目标导航，预览本区路线，查看行程回放。",
-                "https://github.com/FiVE0016/FF14-Sparrow");
+                "https://github.com/FiVE0016/FF14-Plugins/tree/main/Sparrow");
             Copy("复制本系列订阅地址", Home);
             if (Environment.TickCount64 < until && copied != null)
                 ImGui.TextWrapped(copied);
