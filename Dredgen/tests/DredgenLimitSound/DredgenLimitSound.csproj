@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Base>../../Dredgen</Base>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Dredgen/PvpClientCompatibility.cs" Link="PvpClientCompatibility.cs" />
+    <Compile Include="$(Base)\Audio\PvpLimitSound*.cs" />
+    <Compile Include="$(Base)\Audio\LimitSoundGate.cs" />
+    <Compile Include="$(Base)\Audio\LimitSoundVoice.cs" />
+    <Compile Include="$(Base)\Audio\LimitUseSound.cs" />
+    <Compile Include="$(Base)\Audio\RadarClipStore.cs" />
+    <Compile Include="$(Base)\Audio\SoundPack*.cs" />
+    <Compile Include="$(Base)\Audio\RadarWaveOutput.cs" />
+    <Compile Include="$(Base)\LimitSound.cs" />
+    <Compile Include="$(Base)\RadarTone.cs" />
+  </ItemGroup>
+</Project>

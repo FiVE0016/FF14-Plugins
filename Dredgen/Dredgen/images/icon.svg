@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512">
+  <title>DREDGEN</title>
+  <desc>Faceted graphite wolf with garnet eyes, a split red crystal and a broken brass orbit.</desc>
+  <defs>
+    <radialGradient id="night" cx=".5" cy=".47" r=".64">
+      <stop stop-color="#332027"/>
+      <stop offset=".67" stop-color="#11131b"/>
+      <stop offset="1" stop-color="#05070a"/>
+    </radialGradient>
+    <linearGradient id="alloy" x1="0" x2=".8" y1="0" y2="1">
+      <stop stop-color="#eef2f5"/>
+      <stop offset=".32" stop-color="#9da8b1"/>
+      <stop offset=".65" stop-color="#535c69"/>
+      <stop offset="1" stop-color="#232731"/>
+    </linearGradient>
+    <linearGradient id="blade" x1=".08" x2=".93" y1="0" y2="1">
+      <stop stop-color="#e4e6ea"/>
+      <stop offset=".45" stop-color="#99a2ae"/>
+      <stop offset="1" stop-color="#485262"/>
+    </linearGradient>
+    <linearGradient id="iron" x1=".2" x2=".8" y1="0" y2="1">
+      <stop stop-color="#737d89"/>
+      <stop offset=".6" stop-color="#323844"/>
+      <stop offset="1" stop-color="#14171d"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" x2=".21" y1="0" y2="1">
+      <stop stop-color="#ffe8b5"/>
+      <stop offset=".38" stop-color="#9f7242"/>
+      <stop offset=".75" stop-color="#fcd999"/>
+      <stop offset="1" stop-color="#755032"/>
+    </linearGradient>
+    <linearGradient id="ruby" x1="0" x2=".88" y1=".18" y2=".72">
+      <stop stop-color="#61141e"/>
+      <stop offset=".52" stop-color="#d21429"/>
+      <stop offset="1" stop-color="#ff4545"/>
+    </linearGradient>
+    <g id="orbit">
+      <path fill="none" stroke="url(#brass)" stroke-width="4"
+        d="M244 41A215 215 0 0 0 121 89M89 121A215 215 0 0 0 41 244M41 268A215 215 0 0 0 105 409M119 422A215 215 0 0 0 220 468"/>
+      <path fill="none" stroke="#ad8d5b" stroke-width="1.4"
+        d="M209 58A204 204 0 0 0 60 199M53 278A204 204 0 0 0 159 435"/>
+      <path fill="url(#brass)" d="M10 256L39 252L41 240L44 252L68 256L44 260L41 272L39 260Z M95 412L108 400L115 409L127 412L118 417L116 426L108 415Z"/>
+    </g>
+    <!-- One continuous left half and its reflection share the same bevels. -->
+    <g id="armor">
+      <path fill="#080a10" stroke="#080a10" stroke-width="7" stroke-linejoin="round"
+        d="M256 81L181 111L77 23L57 145L79 185L37 235L75 229L35 302L92 282L71 361L140 335L148 393L197 369L212 426L256 488Z"/>
+      <!-- Ear housing and inset -->
+      <path fill="url(#alloy)" d="M76 19L181 115L135 185L86 184L59 145Z"/>
+      <path fill="#c8d1d6" d="M76 19L84 53L67 144L60 145Z"/>
+      <path fill="#f3f5f6" d="M76 19L181 114L165 114L106 58Z"/>
+      <path fill="#303845" d="M83 51L166 122L133 173L73 140Z"/>
+      <path fill="#10131a" d="M91 73L156 127L130 162L85 134Z"/>
+      <path fill="#48505b" d="M91 73L130 162L86 135Z"/>
+      <path fill="#222833" d="M91 73L122 144L99 126Z"/>
+      <path fill="url(#brass)" d="M97 61L154 112L150 113Z"/>
+      <!-- Layered cheek plates -->
+      <path fill="url(#alloy)" d="M136 124L43 231L100 211L157 187Z"/>
+      <path fill="#ccd2dc" d="M136 124L43 231L109 164Z"/>
+      <path fill="#20242d" d="M43 231L137 170L155 194L99 214Z"/>
+      <path fill="url(#blade)" d="M39 296L101 207L142 184L169 251L112 269Z"/>
+      <path fill="#444e5e" d="M39 296L127 223L159 249L109 270Z"/>
+      <path fill="#1b2029" d="M39 296L119 252L158 245L134 265Z"/>
+      <path fill="#d1d6dc" d="M39 296L101 207L89 236Z"/>
+      <path fill="url(#iron)" d="M77 353L106 268L152 246L191 294L144 329Z"/>
+      <path fill="#9ba7b4" d="M77 353L106 268L131 258L113 276Z"/>
+      <path fill="url(#blade)" d="M77 353L137 276L168 280L139 316Z"/>
+      <path fill="#252b37" d="M77 353L144 309L175 287L146 328Z"/>
+      <path fill="url(#iron)" d="M142 311L176 272L216 311L151 388Z"/>
+      <path fill="url(#alloy)" d="M151 388L153 326L185 296L194 322Z"/>
+      <path fill="#11141b" d="M151 388L193 327L207 316L195 359Z"/>
+      <path fill="url(#brass)" d="M151 388L177 357L172 368Z"/>
+      <!-- Forehead, brow ridge and eye aperture -->
+      <path fill="url(#alloy)" d="M117 159L164 111L201 111L256 77L256 237L210 222L169 202Z"/>
+      <path fill="url(#blade)" d="M117 159L164 111L201 111L170 163L217 224Z"/>
+      <path fill="#edefef" d="M117 159L164 111L201 111L165 119Z"/>
+      <path fill="#424b59" d="M117 159L170 163L217 224L170 199Z"/>
+      <path fill="#272e38" d="M170 163L201 111L256 77L219 128L210 182L217 224Z"/>
+      <path fill="#838e9b" d="M170 163L201 111L256 77L211 119Z"/>
+      <path fill="#c2c9cc" d="M182 149L210 115L232 102L208 122Z"/>
+      <path fill="#181b24" d="M112 163L169 201L215 218L241 264L194 269L143 250Z"/>
+      <path fill="#06080d" d="M119 185L211 228L234 268L180 266L143 245Z"/>
+      <path fill="url(#ruby)" d="M134 207L204 237L222 260L165 244Z"/>
+      <path fill="#ff6b64" d="M144 213L202 237L217 254L198 244Z"/>
+      <path fill="#ffb294" d="M180 230L202 239L208 246Z"/>
+      <path fill="#731420" d="M149 236L178 256L212 264L175 261Z"/>
+      <path fill="#e3e7e8" d="M112 163L171 199L215 218L223 233L164 205Z"/>
+      <path fill="url(#alloy)" d="M132 242L180 266L223 275L202 314L158 277Z"/>
+      <path fill="#a4acb6" d="M132 242L180 266L223 275L173 272Z"/>
+      <path fill="#424c5b" d="M168 275L211 291L202 314Z"/>
+      <path fill="url(#iron)" d="M190 304L219 281L207 363L179 340Z"/>
+      <path fill="#afbbc5" d="M179 340L198 306L204 309Z"/>
+      <!-- Lower face and long muzzle -->
+      <path fill="#171c24" d="M182 346L223 317L256 342L256 486L215 424Z"/>
+      <path fill="url(#alloy)" d="M185 348L213 364L238 439L256 484L215 425Z"/>
+      <path fill="#c5cbd0" d="M185 348L205 380L233 448L215 425Z"/>
+      <path fill="#555e69" d="M215 425L243 443L256 484Z"/>
+      <path fill="#11141a" d="M210 372L256 392L256 450L232 426Z"/>
+      <path fill="#a9b2bb" d="M219 402L245 417L256 431L237 426Z"/>
+      <path fill="#38414e" d="M223 249L256 211L256 374L205 383L193 343Z"/>
+      <path fill="url(#blade)" d="M256 217L256 352L205 383L213 302Z"/>
+      <path fill="#e4e6e6" d="M256 217L218 309L205 383L211 299Z"/>
+      <path fill="#76818d" d="M256 255L226 321L216 368L244 337Z"/>
+      <path fill="#c3c9ce" d="M256 255L256 350L234 341L238 306Z"/>
+      <path fill="#353c47" d="M256 350L224 354L205 383Z"/>
+    </g>
+  </defs>
+  <rect width="512" height="512" rx="72" fill="url(#night)"/>
+  <use xlink:href="#orbit"/>
+  <use xlink:href="#orbit" transform="translate(512 0) scale(-1 1)"/>
+  <path fill="#c69b60" d="M256 21L262 41L256 60L250 41Z"/>
+  <use xlink:href="#armor"/>
+  <use xlink:href="#armor" transform="translate(512 0) scale(-1 1)"/>
+  <path fill="#0a0c11" d="M256 345L291 360L305 383L274 411L256 420L238 411L207 383L221 360Z"/>
+  <path fill="#424a57" d="M256 355L286 366L292 376L256 368L220 376L226 366Z"/>
+  <path fill="#262a35" d="M222 378L256 371L290 378L267 390L256 406L245 390Z"/>
+  <path fill="#77818c" d="M227 367L256 355L285 367L256 362Z"/>
+  <path fill="#0a0c13" stroke="#606876" stroke-width="2" d="M256 67L308 149L256 244L204 149Z"/>
+  <path fill="#1b0b10" stroke="url(#brass)" stroke-width="3" d="M256 79L299 150L256 228L213 150Z"/>
+  <path fill="#9b0518" d="M256 88L292 150L256 216L220 150Z"/>
+  <path fill="#fa3840" d="M256 88L256 158L220 150Z"/>
+  <path fill="#ff8770" d="M256 88L236 147L220 150Z"/>
+  <path fill="#e10921" d="M256 88L292 150L256 158Z"/>
+  <path fill="#630419" d="M220 150L256 158L256 216Z"/>
+  <path fill="#ff4849" d="M256 158L292 150L256 216Z"/>
+  <path fill="#fff2df" d="M256 120L259 153L274 156L259 158L256 180L253 158L238 154L253 153Z"/>
+</svg>

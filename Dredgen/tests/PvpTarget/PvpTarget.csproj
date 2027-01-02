@@ -1,0 +1,103 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Dredgen/UI/PvpPluginHints.cs" Link="PvpPluginHints.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpDancerPolicy.cs" Link="PvpDancerPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpJobTiming.cs" Link="PvpJobTiming.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMatchStats.Dancer.cs" Link="PvpMatchStats.Dancer.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpChiten.cs" Link="PvpChiten.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpFocusDefense.cs" Link="PvpFocusDefense.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpThreatCatalog.cs" Link="PvpThreatCatalog.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpThreatView.cs" Link="PvpThreatView.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpTeamPolicy.cs" Link="PvpTeamPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpTargetPolicy.cs" Link="PvpTargetPolicy.cs" />
+    <Compile Include="../../Dredgen/Maps/PvpMapSheet.cs" Link="PvpMapSheet.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpRadarRange.cs" Link="PvpRadarRange.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpSelfHeal.cs" Link="PvpSelfHeal.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpAbilityPolicy.cs" Link="PvpAbilityPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpRecoveryPolicy.cs" Link="PvpRecoveryPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpTactics.cs" Link="PvpTactics.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpExecution.cs" Link="PvpExecution.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpExecutionDefense.cs" Link="PvpExecutionDefense.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpCadence.cs" Link="PvpCadence.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpAwareness.cs" Link="PvpAwareness.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpPursuitRoute.cs" Link="PvpPursuitRoute.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMovementControl.cs" Link="PvpMovementControl.cs" />
+    <Compile Include="../../NavigationPolicy.cs" Link="NavigationPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpRadarAlert.cs" Link="PvpRadarAlert.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpDamageReview*.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpAttackRange.cs" Link="PvpAttackRange.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpImpactProtection.cs" Link="PvpImpactProtection.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpToolAdvance.cs" Link="PvpToolAdvance.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpRadarColors.cs" Link="PvpRadarColors.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpRadarLayout.cs" Link="PvpRadarLayout.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpTacticalPolicy.cs" Link="PvpTacticalPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMachinistPolicy.cs" Link="PvpMachinistPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpSummonerPolicy.cs" Link="PvpSummonerPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpPaladinPolicy.cs" Link="PvpPaladinPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpGuardianLink.cs" Link="PvpGuardianLink.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpWarriorPolicy.cs" Link="PvpWarriorPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpFullRotation.cs" Link="PvpFullRotation.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpDisplacementCatalog.cs" Link="PvpDisplacementCatalog.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpDisplacementPlanner.cs" Link="PvpDisplacementPlanner.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpDisplacementPolicy.cs" Link="PvpDisplacementPolicy.cs" />
+    <Compile Include="../../Dredgen/PvpRangeMode.cs" Link="PvpRangeMode.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpDashSettings.cs" Link="PvpDashSettings.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpBlackMagePolicy.cs" Link="PvpBlackMagePolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpViperPolicy.cs" Link="PvpViperPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpNinjaPolicy.cs" Link="PvpNinjaPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpNinjaExecution.cs" Link="PvpNinjaExecution.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMatchStats.Special.cs" Link="PvpMatchStats.Special.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpBlackMageTactics.cs" Link="PvpBlackMageTactics.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpControl.cs" Link="PvpControl.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpSageLinkTiming.cs" Link="PvpSageLinkTiming.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpHealingTiming.cs" Link="PvpHealingTiming.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpEngagePressure.cs" Link="PvpEngagePressure.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpSagePolicy.cs" Link="PvpSagePolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpSageField.cs" Link="PvpSageField.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpWhiteMagePolicy.cs" Link="PvpWhiteMagePolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpWhiteMageHeal.cs" Link="PvpWhiteMageHeal.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpHealerSupport.cs" Link="PvpHealerSupport.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpAstrologianPolicy.cs" Link="PvpAstrologianPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpAstrologianArea.cs" Link="PvpAstrologianArea.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpAllLimits.cs" Link="PvpAllLimits.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpWarriorTiming.cs" Link="PvpWarriorTiming.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpWarriorMovement.cs" Link="PvpWarriorMovement.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpIconFilter.cs" Link="PvpIconFilter.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpCastSafety.cs" Link="PvpCastSafety.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpGuardRelief.cs" Link="PvpGuardRelief.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpLimitSafety.cs" Link="PvpLimitSafety.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpOffensePolicy.cs" Link="PvpOffensePolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMovingSight.cs" Link="PvpMovingSight.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpArrivalPolicy.cs" Link="PvpArrivalPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpFinisherPolicy.cs" Link="PvpFinisherPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpScatterPolicy.cs" Link="PvpScatterPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpTurretPolicy.cs" Link="PvpTurretPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMatchStats.WhiteMage.cs" Link="PvpMatchStats.WhiteMage.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMatchStats.cs" Link="PvpMatchStats.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpTargetRetry.cs" Link="PvpTargetRetry.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMatchStats.Execution.cs" Link="PvpMatchStats.Execution.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpRestWindow.cs" Link="PvpRestWindow.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpSprintPolicy.cs" Link="PvpSprintPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMountWindow.cs" Link="PvpMountWindow.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMountProtection.cs" Link="PvpMountProtection.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpResourcePolicy.cs" Link="PvpResourcePolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMatchDiagnostics.cs" Link="PvpMatchDiagnostics.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpRecommendation.cs" Link="PvpRecommendation.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMitigation.cs" Link="PvpMitigation.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpGuardPolicy.cs" Link="PvpGuardPolicy.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpGuardImpact.cs" Link="PvpGuardImpact.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpGuardWatch.cs" Link="PvpGuardWatch.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpScene.cs" Link="PvpScene.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpGuardHits.cs" Link="PvpGuardHits.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpImpactTiming.cs" Link="PvpImpactTiming.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpGaugeProbe.cs" Link="PvpGaugeProbe.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpProtectionLog.cs" Link="PvpProtectionLog.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpManualGuardPolicy.cs" Link="PvpManualGuardPolicy.cs" />
+  </ItemGroup>
+</Project>

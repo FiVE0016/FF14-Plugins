@@ -1,0 +1,46 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Dredgen</AssemblyName>
+    <RootNamespace>LocalToolkit</RootNamespace>
+    <Version>1.0.0.96</Version>
+    <AssemblyVersion>1.0.0.96</AssemblyVersion>
+    <FileVersion>1.0.0.96</FileVersion>
+    <DefineConstants>$(DefineConstants);JOURNAL</DefineConstants>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <DefineConstants>$(DefineConstants);DREDGEN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../StarterGuide.cs" Link="Shared/StarterGuide.cs" />
+    <Compile Include="../CompanionPlugins.cs" Link="Shared/CompanionPlugins.cs" />
+    <Compile Include="../DalamudRuntime.cs" Link="Shared/DalamudRuntime.cs" />
+    <Compile Include="../JourneyJournal.cs" Link="Shared/JourneyJournal.cs" />
+    <Compile Include="../PluginActionScope.cs" Link="Shared/PluginActionScope.cs" />
+    <Compile Include="../UiAppearance.cs;../RecommendedPreset.cs;../LicenseAcceptance.cs;../LicenseGate.cs;../NavigationPolicy.cs;../PathfinderTravel.cs;../SparrowNavigation.cs;../NavexNavigation.cs;../VnavNavigation.cs;../RealmNavigation.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="../LICENSE" LogicalName="LocalToolkit.License" WithCulture="false" />
+    <Compile Include="../ConfigStorage*.cs;../ReloadBridge*.cs" LinkBase="Shared" />
+    <!-- Compile shared source directly. Neither installed plugin loads its sibling DLL. -->
+    <Compile Include="../DiagnosticPrivacy.cs;../TargetHarmonyPatch.cs;../BossProvider.cs;../BossActionRejections.cs;../BossTargetPriorityAdapter.cs;../PluginCompatibility.cs;../VerifiedPluginMethods.cs;../BossRebornMethods.cs;../ToolboxUi.cs;../ToolboxHelp.Common.cs;../MaintenancePanel.Options.cs;../PreferenceStore.cs" LinkBase="Shared" />
+    <None Include="Dredgen.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Audio/Destiny2.dpack" Condition="Exists('Audio/Destiny2.dpack')" Link="Destiny2.dpack" TargetPath="Destiny2.dpack" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="../FeatureSearch.cs;../PinyinOrder.cs" LinkBase="Shared" />
+    <Compile Include="../MinimapLayerLink.cs" Link="Shared/MinimapLayerLink.cs" />
+    <Compile Include="../WindowMouse.cs" Link="Shared/WindowMouse.cs" />
+    <Compile Include="../ShortcutKeys.cs" Link="Shared/ShortcutKeys.cs" />
+    <Compile Include="../HotbarPalette.cs" Link="Shared/HotbarPalette.cs" />
+    <Compile Include="../HotbarDrop.cs" Link="Shared/HotbarDrop.cs" />
+    <Compile Include="../InputSettingsPage.cs" Link="Shared/InputSettingsPage.cs" />
+    <Compile Include="../PluginIconCache.cs" Link="Shared/PluginIconCache.cs" />
+    <Compile Include="../MemoryDiagnostics.cs;../MemoryMetrics.cs;../MemoryMonitor.cs" LinkBase="Shared" />
+    <None Include="images/icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="images/Director.png" LogicalName="Dredgen.Art.Director.png" />
+    <EmbeddedResource Include="images/wolf.png" LogicalName="Dredgen.Art.Wolf.png" />
+    <EmbeddedResource Include="Maps/*.png" LogicalName="Dredgen.Maps.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Maps/*.dmap" LogicalName="Dredgen.Maps.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

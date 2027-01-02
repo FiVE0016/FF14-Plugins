@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Dredgen/PvpClientCompatibility.cs" Link="PvpClientCompatibility.cs" />
+    <Reference Include="FFXIVClientStructs" HintPath="$(DALAMUD_HOME)\FFXIVClientStructs.dll" />
+    <Reference Include="InteropGenerator.Runtime" HintPath="$(DALAMUD_HOME)\InteropGenerator.Runtime.dll" />
+    <Compile Include="../../Dredgen/Maps/PvpMapSheet.cs" Link="PvpMapSheet.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpBattlefield.cs" Link="PvpBattlefield.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpMapDots.cs" Link="PvpMapDots.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpBaseZones.cs" Link="PvpBaseZones.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpFieldReader.cs" Link="PvpFieldReader.cs" />
+    <Compile Include="../../Dredgen/Combat/PvpFrontlineProbe.cs" Link="PvpFrontlineProbe.cs" />
+  </ItemGroup>
+</Project>

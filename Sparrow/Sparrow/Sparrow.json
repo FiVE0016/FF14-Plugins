@@ -1,0 +1,14 @@
+{
+  "RepoUrl": "https://github.com/FiVE0016/FF14-Sparrow",
+  "IconUrl": "https://raw.githubusercontent.com/FiVE0016/FF14-Sparrow/main/Sparrow/images/icon.png",
+  "Author": "FiVE0016",
+  "Name": "SPARROW",
+  "InternalName": "Sparrow",
+  "AssemblyVersion": "0.2.0.19",
+  "Punchline": "导航设置、路线图与行程回放。",
+  "Description": "输入 /sparrow 打开设置，/sparrow map 放大路线图，/sparrow stop 停止当前行程并清除待恢复的目标。导航建议优先试用肥肥皇帝开发的「探路者」，可在「设置 → 插件推荐」查看介绍和订阅地址。",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "LoadPriority": 0,
+  "Tags": ["SPARROW","导航","避怪"]
+}

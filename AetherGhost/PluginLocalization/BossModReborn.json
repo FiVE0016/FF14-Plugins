@@ -1,0 +1,20 @@
+{
+  "<new>": "<新建>",
+  "Auto (your in-game alliance)": "自动（游戏内的分队）",
+  "Auto uses the alliance letter the game shows for your party. Pick a letter if your group plays different spots, or for replays recorded before the letter was logged.": "自动使用游戏显示的分队字母。若队伍使用其他分队的站位，或回放中未记录分队字母，请手动指定。",
+  "Automatically assign roles when entering a duty": "进入副本时自动分配职责",
+  "Draws your positions and shows hint text for the selected strat (phase 1 is not covered by Idyll). Needs party roles to be assigned.": "根据所选打法绘制站位并显示提示。需先分配小队职责。Idyll 打法不含第一阶段。",
+  "HealerOut": "治疗在外侧",
+  "Reset '{0}' to its default.": "将「{0}」恢复为默认值。",
+  "Reset to the default ({0}).": "恢复为默认值（{0}）。",
+  "Reset to the default.": "恢复为默认值。",
+  "Set by {0} for now. Changing it here keeps your value.": "当前由 {0} 临时设置。在这里更改后会保留你的设置。",
+  "Should be <repo root>/BossMod/Pathfinding/ObstacleMaps/maplist.json": "路径应为 <repo root>/BossMod/Pathfinding/ObstacleMaps/maplist.json",
+  "Turn on '{0}' to change this.": "请先开启「{0}」再修改此项。",
+  "Undo": "撤销",
+  "Use WTFDIG strats (wtfdig.info/71/chaotic)": "使用 WTFDIG 打法（wtfdig.info/71/chaotic）",
+  "Used only when roles are auto-assigned, either with the auto-assign button or when entering a duty. If your job fits this role, auto-assign prefers to give it to you; otherwise roles are assigned as usual.": "仅在点击自动分配按钮或进入副本自动分配职责时生效。若你的职业符合该职责，则优先为你分配，否则按原规则分配。",
+  "WIP": "开发中",
+  "WTFDIG alliance": "WTFDIG 分队",
+  "WTFDIG strat": "WTFDIG 打法"
+}
